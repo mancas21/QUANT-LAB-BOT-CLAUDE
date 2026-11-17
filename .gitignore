@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+
+# Logs de la tarea paper
+quant_lab/quant_lab/paper_run.log
+quant_lab/quant_lab/paper_run.old
+
+# Datos crudos: grandes y regenerables con fetch_binance.py
+quant_lab/quant_lab/data/
+quant_lab/quant_lab/data_snapshots/**/*.csv
+
+# Trades por operación: ~15-45 MB por corrida
+quant_lab/quant_lab/**/trades.csv
+
+# Estado vivo del forward test (cambia cada hora)
+quant_lab/quant_lab/state/
+
+# Sistema
+Thumbs.db
+desktop.ini
