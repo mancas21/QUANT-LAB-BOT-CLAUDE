@@ -50,6 +50,7 @@ quant_lab/quant_lab/            <- runtime (ruta absoluta usada por la tarea; NO
   results_archive/              corridas superadas, con fecha (ver su README)
   demo_data/ demo_results/      corrida de ejemplo sobre datos sintéticos
   REVIEW_2026-11-17.md          revisión: hallazgos, verificación y cambios
+  AUDIT_BTC_SHORT_2026-11-17.md  auditoría del short vivo de BTC (paridad, riesgo, forward)
   AUDIT.md                      auditoría de arquitectura y matemática (7-oct + addendum 8-nov)
   README.md                     guía del laboratorio (inglés)
 _SPEC_TEMPLATE.md               plantilla de spec (copia idéntica de specs/_SPEC_TEMPLATE.md)
