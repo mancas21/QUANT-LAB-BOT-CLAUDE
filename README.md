@@ -7,7 +7,7 @@
 >
 > Pipeline: **COLLECT → SPEC → ENGINE → RANK → FORWARD (paper)** — Python only
 
-_Last verified by running code: 2026-12-10. Engine selftest: **12/12 PASS**; grid selftest: **19/19 PASS**; multivenue selftest: **20/20 PASS**.
+_Last verified by running code: 2026-12-10. Engine selftest: **12/12 PASS**; grid selftest: **19/19 PASS**; multivenue selftest: **22/22 PASS**.
 Active single-asset strategy set: **empty** (first generation archived; a 20-strategy
 multi-pair import was tried and removed the same day — see §7). A separate **neutral
 grid bot track** mirroring Binance/OKX/Pionex futures grids is ready in `grid_bot/` (§3.10)._
@@ -216,8 +216,9 @@ doctrine there; validation stays here — no signals/orders crossed over). See i
 | `fetch_venues.py` | new | One-shot live CLI: all venues per pair (default = all 12 registry pairs), reference-scale mids, spread-normalized basis, 60 s delta, OI; failures named, absent ≠ zero. Live-verified 2026-12-10 on all 12 pairs. |
 | `selftest_multivenue.py` | new | 20 offline checks — all passing. |
 
-Known gap: OKX majors contract-size (`ctVal`) normalization not yet in the registry —
-delta/OI columns are venue-native for OKX until it's measured (documented in its README).
+OKX contract sizes normalized: `ctVal` measured live 2026-12-10 for all 12 instruments
+and recorded as registry `size_mult` (BTC 0.01 … XRP 100, PEPE 10M); OKX OI converted
+USD→reference units in `fetch_venues`. Live-verified comparable deltas across venues.
 
 ### 3.12 Size summary
 

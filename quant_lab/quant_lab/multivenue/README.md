@@ -22,7 +22,7 @@ execution logic was imported, and nothing here places orders or needs API keys
 | `ledger.py` | **new** (this lab) | Audit layer over the recorder DB: directed returns derived at audit time, per-pair expectancy with the significance gate (**suppress** iff mean<0 ∧ n≥50 ∧ t≤−1.65; **edge_candidate** iff mean>0 ∧ n≥50 ∧ t≥+1.65; else inconclusive), excluded-row accounting. |
 | `tape.py` | **new** (this lab) | Persistence for flow: append-only JSONL tape/depth recorder, load-back, fixed-interval bar aggregation with cumulative CVD, and a feeder into `MarketState`. (The bridge alone keeps tape only in memory.) |
 | `fetch_venues.py` | **new** (this lab) | One-shot CLI poll of all venues per pair: reference-scale mids, per-venue spread, basis normalized by own spread, 60 s tape delta, OI. Failed venues are **named** and excluded; absent tape/OI is `-`, never zero. |
-| `selftest_multivenue.py` | **new** (this lab) | 20 offline checks — **20/20 PASS** (registry/multipliers, venue parsers, ledger exclusions + significance gate, tape round-trip/aggregation, bridge state). No network. |
+| `selftest_multivenue.py` | **new** (this lab) | 22 offline checks — **22/22 PASS** (registry/multipliers incl. OKX ctVal, venue parsers, ledger exclusions + significance gate, tape round-trip/aggregation, bridge state). No network. |
 
 ## Usage
 
@@ -43,12 +43,13 @@ print(L.audit(db))   # per-pair expectancy + significance verdict
 
 ## Known limitations (honest)
 
-- **OKX contract sizes for majors are NOT yet normalized.** The registry's
-  `price_mult`/`size_mult` cover the measured 1000PEPE case; OKX BTC/ETH/SOL swaps quote
-  size in contracts (`ctVal` 0.01 / 0.1 / 10…), which is not in the registry yet, and OKX
-  OI comes back USD-denominated while Binance/Bybit OI is in base units. `fetch_venues`
-  labels the delta column `delta(native*)` for exactly this reason — compare cross-venue
-  flow only after ctVal normalization is measured and added to `pairs.py`.
+- **OKX contract sizes ARE normalized (measured live 2026-12-10):** `ctVal` per instrument
+  (BTC 0.01, ETH 0.1, XRP 100, HYPE 0.1, XAU 0.001, ARB/JUP 10, SOL/SUI/SPCX/NVDA 1,
+  PEPE 10,000,000) is recorded in `pairs.py` as OKX `size_mult` (contracts → reference
+  units; PEPE's pre-existing 10,000 = ctVal/1000 confirmed by the same measurement).
+  OKX OI is USD-denominated in the adapter; `fetch_venues` converts it to reference
+  units via the venue mid. Live check after the fix: OKX BTC 60 s delta −1.55 BTC vs
+  Binance −17.39 BTC — same scale, comparable. Re-measure if OKX ever changes ctVal.
 - `market_state.py` is **live-only in-memory state**; persistence comes from `tape.py`
   recorders fed by whoever polls the venues — there is no historical L2/tape archive yet,
   so tick-fidelity grid backtests still need a recording run first.

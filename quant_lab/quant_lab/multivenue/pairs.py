@@ -64,12 +64,19 @@ class PairSpec(NamedTuple):
     size_mult: dict | None = None
 
 
+# OKX ctVal MEASURED LIVE 2026-12-10 (GET /api/v5/public/instruments?instType=SWAP):
+#   BTC 0.01, ETH 0.1, SOL 1, XRP 100, HYPE 0.1, SUI 1, XAU 0.001, SPCX 1, NVDA 1,
+#   ARB 10, JUP 10, PEPE 10,000,000. OKX quotes SIZE in contracts of ctVal base
+#   coins, so size_mult["okx"] = ctVal / (coins per reference unit): 1 for every
+#   pair except 1000PEPE (reference unit = 1000 PEPE -> 10,000,000/1000 = 10,000,
+#   as already recorded below). Pairs with ctVal == 1 need no entry (default 1.0).
 # avg_1m_notional_usd: Binance USDT-M, mean over 5 x 1m bars, 2026-10-08.
 _PAIRS_RAW: dict[str, PairSpec] = {
     "ETH/USD": PairSpec(
         symbols={"binance": "ETHUSDT", "okx": "ETH-USDT-SWAP",
                  "kraken": "ETHUSD", "bybit": "ETHUSDT"},
         min_venues=4, bar="1m", avg_1m_notional_usd=24_864_062.0,
+        size_mult={"okx": 0.1},   # ctVal 0.1 ETH/contract, measured 2026-12-10
         note="most liquid pair in the universe",
     ),
     "SOL/USD": PairSpec(
@@ -81,11 +88,13 @@ _PAIRS_RAW: dict[str, PairSpec] = {
         symbols={"binance": "XRPUSDT", "okx": "XRP-USDT-SWAP",
                  "kraken": "XRPUSD", "bybit": "XRPUSDT"},
         min_venues=4, bar="1m", avg_1m_notional_usd=968_655.0,
+        size_mult={"okx": 100.0},   # ctVal 100 XRP/contract, measured 2026-12-10
     ),
     "HYPE/USD": PairSpec(
         symbols={"binance": "HYPEUSDT", "okx": "HYPE-USDT-SWAP",
                  "kraken": "HYPEUSD", "bybit": "HYPEUSDT"},
         min_venues=4, bar="5m", avg_1m_notional_usd=435_231.0,
+        size_mult={"okx": 0.1},   # ctVal 0.1 HYPE/contract, measured 2026-12-10
         note="thin at 1m; Kraken/Bybit books are ~10x wider than Binance/OKX",
     ),
     "SUI/USD": PairSpec(
@@ -98,6 +107,7 @@ _PAIRS_RAW: dict[str, PairSpec] = {
         symbols={"binance": "XAUTUSDT", "okx": "XAU-USDT-SWAP",
                  "kraken": "XAUTUSD", "bybit": "XAUUSDT"},
         min_venues=4, bar="5m", avg_1m_notional_usd=125_722.0,
+        size_mult={"okx": 0.001},   # ctVal 0.001 XAU/contract, measured 2026-12-10
         note=("TWO GOLD CONTRACTS EXIST AND THIS PAIR MIXES THEM. Measured 2026-11-12: binance/Bybit list BOTH XAUUSDT (3860-3871) and XAUTUSDT (3859-3860), ~30bps apart; OKX lists only XAU-USDT-SWAP (the XAU quote) and Kraken only XAUTUSD (the XAUT quote). No gold contract is on all four venues, so the ~23-32bps cross-venue basis this pair has always shown is an INSTRUMENT DIFFERENCE, not a dislocation -- read it as noise, never as rule-1 evidence. The symbols below are EXACTLY what the adapters traded before the registry became authoritative (2026-11-12): binance XAUTUSDT, okx XAU-USDT-SWAP, kraken XAUTUSD, bybit XAUUSDT. The registry had recorded kraken=XAUTUSDT and bybit=XAUTUSDT instead; neither was ever read, and both would have silently changed this pair on the day the registry took over."),
     ),
     "SPCX/USD": PairSpec(
@@ -116,6 +126,7 @@ _PAIRS_RAW: dict[str, PairSpec] = {
         symbols={"binance": "ARBUSDT", "okx": "ARB-USDT-SWAP",
                  "kraken": "ARBUSD", "bybit": "ARBUSDT"},
         min_venues=4, bar="5m", avg_1m_notional_usd=37_209.0,
+        size_mult={"okx": 10.0},   # ctVal 10 ARB/contract, measured 2026-12-10
         note=("Added 2026-11-10 from live measurement (_probe_arb.py, "
               "_probe_arb_venues.py, _probe_arb_tape.py). All four venues list "
               "it and all four answer depth AND trades, so the floor is 4. "
@@ -132,6 +143,7 @@ _PAIRS_RAW: dict[str, PairSpec] = {
         symbols={"binance": "JUPUSDT", "okx": "JUP-USDT-SWAP",
                  "kraken": "JUPUSD", "bybit": "JUPUSDT"},
         min_venues=4, bar="5m", avg_1m_notional_usd=6_792.0,
+        size_mult={"okx": 10.0},   # ctVal 10 JUP/contract, measured 2026-12-10
         note=("THINNEST pair in this registry. All four venues list it and all "
               "four answer depth/trades, so the floor is 4. Measured 2026-10-14, "
               "60 x 1m bars: binance 6,792 USD/min (median 4,935) -- below SPCX. "
@@ -143,6 +155,7 @@ _PAIRS_RAW: dict[str, PairSpec] = {
         symbols={"binance": "BTCUSDT", "okx": "BTC-USDT-SWAP",
                  "kraken": "XBTUSD", "bybit": "BTCUSDT"},
         min_venues=4, bar="1m", avg_1m_notional_usd=9_000_000.0,
+        size_mult={"okx": 0.01},   # ctVal 0.01 BTC/contract, measured 2026-12-10
         note=("Most liquid pair in the universe. Measured 2026-10-18 "
               "(5 x 1m bars, Binance USDT-M): ~9.0M USD/min. Kraken lists as "
               "XBTUSD (discovered at request time). 1m interval is safe at "

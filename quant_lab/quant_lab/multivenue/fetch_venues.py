@@ -71,7 +71,7 @@ def snapshot_pair(pair: str, window_s: float) -> dict:
         sm = P.venue_size_mult(pair, venue)
         row = dict(pair=pair, venue=venue, ok=False, error=None, mid_ref=None,
                    spread_bps=None, basis_bps=None, basis_norm=None,
-                   buy=None, sell=None, delta=None, n_trades=0, oi=None)
+                   buy=None, sell=None, delta=None, n_trades=0, oi=None, oi_ref=None)
         try:
             book = mod.fetch_depth(pair)
             row["mid_ref"] = book.mid * pm
@@ -100,6 +100,12 @@ def snapshot_pair(pair: str, window_s: float) -> dict:
             r["basis_bps"] = (r["mid_ref"] / med - 1.0) * 10_000.0
             if r["spread_bps"]:
                 r["basis_norm"] = r["basis_bps"] / r["spread_bps"]
+        # OKX publishes OI in USD; convert to reference units via its own mid.
+        # Binance/Bybit OI is already in reference units. Kraken spot: absent.
+        if r["venue"] == "okx" and r["oi"] is not None and r["mid_ref"]:
+            r["oi_ref"] = r["oi"] / r["mid_ref"]
+        else:
+            r["oi_ref"] = r["oi"]
     return dict(pair=pair, median_mid_ref=med, rows=rows)
 
 
@@ -115,7 +121,7 @@ def main():
         snap = snapshot_pair(pair, a.window_s)
         print(f"\n{pair}  median_mid(ref scale)={snap['median_mid_ref']}")
         print(f"{'venue':9} {'status':28} {'mid_ref':>14} {'spread_bps':>10} "
-              f"{'basis_bps':>10} {'norm':>7} {'n_tr':>5} {'delta(native*)':>16} {'OI':>16}")
+              f"{'basis_bps':>10} {'norm':>7} {'n_tr':>5} {'delta(ref)':>16} {'OI(ref)':>16}")
         for r in snap["rows"]:
             if not r["ok"]:
                 print(f"{r['venue']:9} FAILED: {r['error']}")
@@ -124,12 +130,10 @@ def main():
             f = lambda v, spec="{:,.4f}": (spec.format(v) if v is not None else "-")  # noqa: E731
             print(f"{r['venue']:9} {'ok':28} {f(r['mid_ref']):>14} {f(r['spread_bps'], '{:,.2f}'):>10} "
                   f"{f(r['basis_bps'], '{:+,.2f}'):>10} {f(r['basis_norm'], '{:+,.2f}'):>7} "
-                  f"{r['n_trades']:>5} {f(r['delta'], '{:+,.2f}'):>16} {f(r['oi'], '{:,.0f}'):>16}")
+                  f"{r['n_trades']:>5} {f(r['delta'], '{:+,.2f}'):>16} {f(r['oi_ref'], '{:,.0f}'):>16}")
     print("\nAbsent tape/OI shows as '-' (excluded, never zero). Failed venues are named above.")
-    print("* Sizes are multiplier-normalized only where the registry defines multipliers")
-    print("  (e.g. 1000PEPE). OKX major swaps quote size in CONTRACTS (ctVal not yet in")
-    print("  the registry) and OKX OI is USD-denominated — do not compare those columns")
-    print("  cross-venue until ctVal normalization is measured and added.")
+    print("Sizes/OI in reference units: registry multipliers incl. OKX ctVal")
+    print("(measured live 2026-12-10, see pairs.py); OKX OI converted USD->ref via mid.")
     sys.exit(0 if any_ok else 2)
 
 

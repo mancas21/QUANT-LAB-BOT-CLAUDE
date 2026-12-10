@@ -47,6 +47,13 @@ conv_notional = (px_okx * P.venue_price_mult("1000PEPE/USD", "okx")) * \
 check("PEPE multiplier normalization preserves notional",
       abs(orig_notional - conv_notional) < 1e-6,
       f"(orig {orig_notional:.2f} vs converted {conv_notional:.2f})")
+# OKX ctVal measured live 2026-12-10 (/api/v5/public/instruments): size_mult = ctVal
+ct_expected = {"BTC/USD": 0.01, "ETH/USD": 0.1, "XRP/USD": 100.0, "HYPE/USD": 0.1,
+               "XAU/USD": 0.001, "ARB/USD": 10.0, "JUP/USD": 10.0,
+               "SOL/USD": 1.0, "SUI/USD": 1.0, "SPCX/USD": 1.0, "NVDA/USD": 1.0}
+ct_ok = all(P.venue_size_mult(p, "okx") == v for p, v in ct_expected.items())
+check("OKX ctVal size multipliers match live measurement (2026-12-10)", ct_ok,
+      f"({ {p: P.venue_size_mult(p, 'okx') for p in ct_expected} })")
 
 # --- 1b. offline venue parsers ----------------------------------------------- #
 trades = VB.parse_aggtrades([
@@ -79,6 +86,12 @@ w_trades = [
 b, s, d, n = window_delta(w_trades, 60.0, 1.0)
 check("window_delta drops trades older than the window", (b, s, d, n) == (2.0, 1.0, 1.0, 2))
 check("window_delta empty -> None (absent, not zero)", window_delta([], 60.0, 1.0) == (None, None, None, 0))
+# OKX BTC contracts -> BTC via ctVal 0.01: 500 contracts buy = 5 BTC
+b2, s2, d2, n2 = window_delta(
+    [{"ts": 2000.0, "price": 47000.0, "size": 500.0, "taker_side": "buy"}],
+    60.0, P.venue_size_mult("BTC/USD", "okx"))
+check("OKX contract size normalized via ctVal (500 contracts = 5 BTC)",
+      (b2, s2, d2, n2) == (5.0, 0.0, 5.0, 1), f"({b2},{s2},{d2},{n2})")
 
 # --- 2. measurement ledger ----------------------------------------------------- #
 with tempfile.TemporaryDirectory() as td:
