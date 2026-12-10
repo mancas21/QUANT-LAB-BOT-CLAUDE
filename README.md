@@ -213,7 +213,7 @@ doctrine there; validation stays here — no signals/orders crossed over). See i
 | `market_state.py` | vendored verbatim (bridge `core.py`) | Live Binance Futures state: tape delta/CVD, depth imbalance EMA, liquidations, derivatives. |
 | `ledger.py` | new | Expectancy audit over the recorder DB + significance gate (n≥50, \|t\|≥1.65). |
 | `tape.py` | new | JSONL persistence for tape/depth + fixed-interval CVD bar aggregation (bridge state alone is memory-only). |
-| `fetch_venues.py` | new | One-shot live CLI: all venues per pair, reference-scale mids, spread-normalized basis, 60 s delta, OI; failures named, absent ≠ zero. Live-verified 2026-12-10 (4/4 venues × BTC/ETH/SOL). |
+| `fetch_venues.py` | new | One-shot live CLI: all venues per pair (default = all 12 registry pairs), reference-scale mids, spread-normalized basis, 60 s delta, OI; failures named, absent ≠ zero. Live-verified 2026-12-10 on all 12 pairs. |
 | `selftest_multivenue.py` | new | 20 offline checks — all passing. |
 
 Known gap: OKX majors contract-size (`ctVal`) normalization not yet in the registry —

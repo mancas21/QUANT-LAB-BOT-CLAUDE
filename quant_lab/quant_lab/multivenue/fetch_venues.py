@@ -12,8 +12,8 @@ from trading-engines scanner-engine:
   * ABSENT != ZERO: missing tape/OI renders as None, excluded from any median.
   * Basis is normalized by each venue's OWN spread (tick sizes differ 100x).
 
-  python fetch_venues.py                  # BTC/USD, ETH/USD, SOL/USD
-  python fetch_venues.py --pairs BTC/USD,1000PEPE/USD --window-s 60
+  python fetch_venues.py                  # all 12 registry pairs
+  python fetch_venues.py --pairs BTC/USD,ETH/USD --window-s 60
 
 Public endpoints only, no keys. Read-only; prints, records nothing.
 """
@@ -34,7 +34,8 @@ from venues import kraken as V_KRAKEN  # noqa: E402
 from venues import okx as V_OKX  # noqa: E402
 
 VENUES = {"binance": V_BINANCE, "okx": V_OKX, "bybit": V_BYBIT, "kraken": V_KRAKEN}
-DEFAULT_PAIRS = ["BTC/USD", "ETH/USD", "SOL/USD"]
+# Default universe = the full scanner registry (12 pairs), mirroring the source engine.
+DEFAULT_PAIRS = P.all_pairs()
 
 
 def window_delta(trades: list[dict], window_s: float, size_mult: float):
