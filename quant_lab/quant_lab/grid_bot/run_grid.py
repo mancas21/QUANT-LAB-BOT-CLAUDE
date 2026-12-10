@@ -35,8 +35,8 @@ import pandas as pd
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from grid_engine import (GridConfig, _atr_series, build_cells, build_levels,  # noqa: E402
-                         load_bars_csv, run_backtest, spacing_report,
+from grid_engine import (GridConfig, _atr_series, _ema_series, build_cells,  # noqa: E402
+                         build_levels, load_bars_csv, run_backtest, spacing_report,
                          worst_case_bounds)
 from presets import get_preset  # noqa: E402
 
@@ -54,18 +54,21 @@ def suggest_range(bars, lookback_bars: int, pad_pct: float):
     return lo / (1.0 + f), hi * (1.0 + f), lookback_bars
 
 
-def suggest_range_atr(bars, lookback_bars: int, k: float):
-    """Volatility-scaled auto range: creation close +/- k*ATR14 (causal).
+def suggest_range_atr(bars, lookback_bars: int, k: float, midline_span: int = 0):
+    """Volatility-scaled auto range: center +/- k*ATR14 (causal).
 
-    Design rule from the grid doctrine: range and spacing come from volatility
-    (ATR), not from where price happens to sit. Uses ATR at the last lookback
-    bar only — nothing from the simulated future.
+    Center is the creation close, or EMA(midline_span) at creation when a
+    midline span is given (EMA-midline grid design). Uses only data up to
+    the last lookback bar — nothing from the simulated future.
     """
     import numpy as np
     a = float(_atr_series(bars, 14)[lookback_bars - 1])
     if not np.isfinite(a) or a <= 0:
         raise SystemExit("ATR14 unavailable at creation (lookback too short?)")
-    px = bars[lookback_bars - 1].close
+    if midline_span > 0:
+        px = float(_ema_series(bars, midline_span)[lookback_bars - 1])
+    else:
+        px = bars[lookback_bars - 1].close
     return px - k * a, px + k * a, lookback_bars, a
 
 
@@ -107,6 +110,16 @@ def main():
                     help="pause NEW opens while ADX14 >= this (0 = off; venues suggest 20-25)")
     ap.add_argument("--recenter-after-bars", type=int, default=0,
                     help="re-center range after N consecutive closes outside (0 = off)")
+    ap.add_argument("--er-gate", type=float, default=0.0,
+                    help="Kaufman ER gate: pause new LONG opens while ER(prev bar) >= this (0 = off)")
+    ap.add_argument("--midline-span", type=int, default=0,
+                    help="EMA span centering ATR range/re-centers (0 = raw close)")
+    ap.add_argument("--no-same-bar-roundtrip", action="store_true",
+                    help="cells opened this bar cannot close this bar (conservative fills)")
+    ap.add_argument("--forced-slip-pct", type=float, default=0.0,
+                    help="extra adverse slippage %% on forced exits (stop/re-center/trailing)")
+    ap.add_argument("--stop-resume-cooldown-bars", type=int, default=0,
+                    help="after a stop: flat N bars then rebuild+resume (0 = halt forever)")
     ap.add_argument("--lookback-days", type=float, default=30.0,
                     help="auto-range creation window in days (ignored with manual range)")
     ap.add_argument("--pad-pct", type=float, default=1.0, help="auto-range padding %% per side")
@@ -137,8 +150,9 @@ def main():
         if len(bars) <= lb:
             raise SystemExit(f"not enough bars ({len(bars)}) for {a.lookback_days}d lookback ({lb} bars)")
         if a.range_mode == "atr":
-            lower, upper, start_idx, creation_atr = suggest_range_atr(bars, lb, a.range_k)
-            mode = f"AUTO-ATR ({a.lookback_days:g}d lookback, ±{a.range_k:g}xATR14={creation_atr:.4g})"
+            lower, upper, start_idx, creation_atr = suggest_range_atr(bars, lb, a.range_k, a.midline_span)
+            _ctr = "EMA%d" % a.midline_span if a.midline_span > 0 else "close"
+            mode = f"AUTO-ATR ({a.lookback_days:g}d lookback, center={_ctr}, ±{a.range_k:g}xATR14={creation_atr:.4g})"
         else:
             lower, upper, start_idx = suggest_range(bars, lb, a.pad_pct)
             mode = f"AUTO ({a.lookback_days:g}d lookback, ±{a.pad_pct:g}% pad)"
@@ -166,6 +180,10 @@ def main():
         trail_mode=a.trail_mode, trail_pct=a.trail_pct, trail_atr_mult=a.trail_atr_mult,
         max_long_cells=a.max_long_cells or None, max_short_cells=a.max_short_cells or None,
         adx_gate_thresh=a.adx_gate, recenter_after_bars=a.recenter_after_bars,
+        er_gate_max=a.er_gate, midline_span=a.midline_span,
+        no_same_bar_roundtrip=a.no_same_bar_roundtrip,
+        forced_slip_pct=a.forced_slip_pct,
+        stop_resume_cooldown_bars=a.stop_resume_cooldown_bars,
     )
     spacing = spacing_report(cfg, build_levels(cfg))
     worst = worst_case_bounds(cfg, build_cells(build_levels(cfg), bars[start_idx].open, cfg))
@@ -194,7 +212,11 @@ def main():
         f"({a.stop_mode} mode) · {funding_note}",
         f"Inventory caps: long={a.max_long_cells or 'unlimited'} short={a.max_short_cells or 'unlimited'} · "
         f"ADX gate: {(f'>= {a.adx_gate:g} pauses new opens' if a.adx_gate > 0 else 'off')} · "
-        f"Re-center: {(f'after {a.recenter_after_bars} closes outside' if a.recenter_after_bars > 0 else 'off')}",
+        f"ER gate: {(f'>= {a.er_gate:g} pauses new longs' if a.er_gate > 0 else 'off')} · "
+        f"Re-center: {(f'after {a.recenter_after_bars} closes outside (center={'EMA%d' % a.midline_span if a.midline_span else 'close'})' if a.recenter_after_bars > 0 else 'off')} · "
+        f"Stop-resume cooldown: {a.stop_resume_cooldown_bars} bars · "
+        f"Same-bar roundtrips: {'blocked' if a.no_same_bar_roundtrip else 'allowed'} · "
+        f"Forced-exit slip: {a.forced_slip_pct:g}%",
         f"Spacing check: min spacing {spacing['min_spacing_pct']:.3f}% vs round-trip cost "
         f"{spacing['roundtrip_cost_pct']:.3f}% = {spacing['spacing_cost_multiple']:.1f}x "
         f"({'OK' if spacing['spacing_ok'] else 'WARNING: spacing too tight for fees'})",
@@ -218,7 +240,9 @@ def main():
         f"- Open inventory at end: {m['final_net_qty']:+.6f} {a.symbol[:-4] if a.symbol.endswith('USDT') else ''}",
         f"- Buy & hold over same window: {bench:+.2f}% · Excess: {m['net_ret_pct'] - bench:+.2f} pp",
         (f"- **STOP HIT:** {res.stop_hit[2]} bound @ {res.stop_hit[1]:.6g} — inventory "
-         f"force-closed at taker ({res.forced_cells} cells), bot halted."
+         f"force-closed at taker ({res.forced_cells} cells on last stop, {m['stops_count']} stops total)"
+         + (f", resumed after {a.stop_resume_cooldown_bars}-bar cooldown." if a.stop_resume_cooldown_bars > 0
+            else ", bot halted.")
          if res.stop_hit else "- Stop bounds never breached."),
         "", "## Caveats",
         "- OHLC-bar simulation: biased in BOTH directions vs tick truth (see grid_engine.py). "

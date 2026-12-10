@@ -45,7 +45,7 @@ def run_pair(pair, cfg_kwargs, bars, preset, a):
         raise ValueError(f"only {len(bars)} bars, need > {lb} for lookback")
     creation_atr = None
     if a.range_mode == "atr":
-        lower, upper, start_idx, creation_atr = suggest_range_atr(bars, lb, a.range_k)
+        lower, upper, start_idx, creation_atr = suggest_range_atr(bars, lb, a.range_k, a.midline_span)
     else:
         lower, upper, start_idx = suggest_range(bars, lb, a.pad_pct)
         creation_atr = float(_atr_series(bars, 14)[lb - 1])
@@ -90,6 +90,11 @@ def main():
     ap.add_argument("--max-short-cells", type=int, default=0)
     ap.add_argument("--adx-gate", type=float, default=0.0)
     ap.add_argument("--recenter-after-bars", type=int, default=0)
+    ap.add_argument("--er-gate", type=float, default=0.0)
+    ap.add_argument("--midline-span", type=int, default=0)
+    ap.add_argument("--no-same-bar-roundtrip", action="store_true")
+    ap.add_argument("--forced-slip-pct", type=float, default=0.0)
+    ap.add_argument("--stop-resume-cooldown-bars", type=int, default=0)
     ap.add_argument("--trail-mode", default="off", choices=["off", "pct", "atr"])
     ap.add_argument("--trail-pct", type=float, default=2.0)
     ap.add_argument("--trail-atr-mult", type=float, default=2.0)
@@ -111,6 +116,10 @@ def main():
         num_grids=a.grids,
         max_long_cells=a.max_long_cells or None, max_short_cells=a.max_short_cells or None,
         adx_gate_thresh=a.adx_gate, recenter_after_bars=a.recenter_after_bars,
+        er_gate_max=a.er_gate, midline_span=a.midline_span,
+        no_same_bar_roundtrip=a.no_same_bar_roundtrip,
+        forced_slip_pct=a.forced_slip_pct,
+        stop_resume_cooldown_bars=a.stop_resume_cooldown_bars,
     )
 
     rows = []

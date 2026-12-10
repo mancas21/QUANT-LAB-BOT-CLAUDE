@@ -7,7 +7,7 @@
 >
 > Pipeline: **COLLECT → SPEC → ENGINE → RANK → FORWARD (paper)** — Python only
 
-_Last verified by running code: 2026-12-10. Engine selftest: **12/12 PASS**; grid selftest: **26/26 PASS**; multivenue selftest: **22/22 PASS**.
+_Last verified by running code: 2026-12-10. Engine selftest: **12/12 PASS**; grid selftest: **31/31 PASS**; multivenue selftest: **22/22 PASS**.
 Active single-asset strategy set: **empty** (first generation archived; a 20-strategy
 multi-pair import was tried and removed the same day — see §7). A separate **neutral
 grid bot track** mirroring Binance/OKX/Pionex futures grids is ready in `grid_bot/` (§3.10)._
@@ -158,6 +158,7 @@ The 9 extra 1h files (XRP/HYPE/SUI/XAUT/SPCX/NVDA/ARB/JUP/1000PEPE) were fetched
 
 - `data_snapshots/` (68.9 MB): pre-refresh copy of all 9 CSVs (2026-11-17) + SHA-256 manifest
   (the manifest is versioned; the CSVs are ignored).
+- `data_5m_recent/` (git-ignored): 5m klines Sep–Nov 2026 for JUP/SOL/SUI/ARB/1000PEPE, fetched for the ported-variant comparison (§3.10).
 - `demo_data/SYNTH_1h.csv` (0.67 MB): synthetic random-walk data written by `selftest.py`
   so `run.py` can be exercised end-to-end (see `demo_results/`).
 
@@ -200,9 +201,10 @@ same `data/` CSVs. Research/backtest only (no orders/keys). See `grid_bot/README
 |---|---|
 | `grid_engine.py` | Per-cell neutral grid engine: long cells below creation price, short cells above; arithmetic/geometric levels; conservative OHLC-sweep fills (maker fees); stop-bounds breach force-closes at taker and halts; **per-cell trailing stop** (pct or ATR-multiple ratchet, taker exit); perp funding on held inventory; every fill recorded. Ported from the audited ALPHA grid implementation. |
 | `presets.py` | Exchange presets `binance` / `okx` / `pionex` (creation-screen defaults; VIP-0 perp fees maker 0.02% / taker 0.05%). |
-| `run_grid.py` | CLI: auto range (window or ATR-scaled, causal) or manual `--lower/--upper`; `--grids/--type/--leverage/--investment/--stop-mode pct|atr/--trail-mode pct|atr/--adx-gate/--recenter-after-bars/--max-*-cells`; spacing + worst-case-bounds checks in every report; writes `report.md`/`results.csv`/`trades.csv`. |
+| `run_grid.py` | CLI: auto range (window or ATR-scaled around close/EMA midline, causal) or manual `--lower/--upper`; `--grids/--type/--leverage/--investment/--stop-mode pct|atr/--trail-mode pct|atr/--adx-gate/--er-gate/--recenter-after-bars/--max-*-cells/--no-same-bar-roundtrip/--forced-slip-pct/--stop-resume-cooldown-bars`; spacing + worst-case-bounds checks in every report; writes `report.md`/`results.csv`/`trades.csv`. |
 | `run_grid_all.py` | Same config across all 12 scanner-registry pairs (Binance symbols). |
-| `selftest_grid.py` | 26 hand-computed checks — all passing (incl. caps, ADX gate, re-centering, ATR range). |
+| `selftest_grid.py` | 31 hand-computed checks — all passing (incl. caps, ADX/ER gates, re-centering, ATR range, stop-resume, forced slip). |
+| `results_grid/port_*_5m/` | Ported external EMA-midline variant (their params, causal fixes): −27%…−70% across JUP/SOL/SUI/ARB/PEPE, 432–813 stops each — tight-range churn failure, confirmed independently (see grid README). |
 | `results_grid/` | Demo runs: BTC 1h & 5m, ETH/SOL 1h, trail variants, **plus ALL12 sweeps** (`run_grid_all.py`: all 12 scanner pairs × baseline/trail-pct2/trail-atr2, 2026-12-10). Baseline mean −6.68% (ARB +11.83% best, ETH −19.63% worst; all stop-halted); trailing cuts MaxDD ~19%→2–3% but destroys harvesting winners (ARB +11.8%→−10%) — insurance, not alpha. Mechanics mirror, not an edge claim. |
 
 ### 3.11 Multi-venue data + measurement track (`multivenue/`)

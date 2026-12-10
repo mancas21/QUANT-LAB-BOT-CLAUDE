@@ -50,7 +50,7 @@ The creation price splits the range into cells:
 | `grid_engine.py` | Per-cell grid engine: OHLC conservative sweep fills, stop force-close, funding on held inventory, fill recording. Ported from the audited ALPHA grid implementation + lab adaptations (CSV loader, funding, exact accounting identity). |
 | `presets.py` | Exchange presets: `binance`, `okx`, `pionex` (fees, default grid type/leverage). |
 | `run_grid.py` | CLI runner: loads a lab CSV, builds the grid, simulates, writes `report.md` + `results.csv` + `trades.csv`. |
-| `selftest_grid.py` | 26 hand-computed checks (levels, modes, re-normalization, round-trip PnL, stop halt/force-close, funding sign, trailing-stop ratchet/gap/block, spacing-vs-cost, worst-case bounds, inventory caps, ADX gate, re-centering, ATR range, real-CSV load). Run first. |
+| `selftest_grid.py` | 31 hand-computed checks (levels, modes, re-normalization, round-trip PnL, stop halt/force-close, funding sign, trailing-stop ratchet/gap/block, spacing-vs-cost, worst-case bounds, inventory caps, ADX/ER gates, re-centering, ATR range, stop-resume cooldown, forced slip, no-same-bar rule, real-CSV load). Run first. |
 | `results_grid/` | Demo runs on real data (see below). `trades.csv` is git-ignored. |
 
 ## Usage
@@ -58,7 +58,7 @@ The creation price splits the range into cells:
 ```powershell
 cd quant_lab\quant_lab\grid_bot
 
-python selftest_grid.py        # must pass 26/26 first
+python selftest_grid.py        # must pass 31/31 first
 
 # with per-cell trailing stop (2% of price, or 2x ATR14):
 python run_grid.py --symbol BTCUSDT --tf 1h --preset binance --trail-mode pct --trail-pct 2 `
@@ -161,6 +161,35 @@ treat every cell above as configuration-specific, not a pair verdict.
 | Macro-event calendar avoidance | ❌ no event calendar (manual windows only) |
 | MAE / worst inventory drawdown reporting | ✅ `min_net_equity`, `max_gross_inventory_usd` in metrics/reports |
 | Testnet before live | ❌ research only — no live/testnet order code in this lab by design |
+
+## Ported external variant — EMA-midline grid (reviewed 2026-12-10)
+
+A standalone 5m script (10 arithmetic cells, ±1.5·ATR14 around EMA50 midline, ER<0.30
+buy gate, 1·ATR stop, 12-bar re-center, 24-bar stop cooldown, max 6 held cells,
+long-only) was reviewed, run live once as a sanity check, and its features ported here
+in causal form (`--er-gate`, `--midline-span`, `--no-same-bar-roundtrip`,
+`--forced-slip-pct`, `--stop-resume-cooldown-bars`, re-center around EMA midline):
+
+- **Their original script, live 60d:** every symbol −35%…−46% of its 500 USDT capital,
+  418–464 stops each, fees ≈100 USDT (20% of capital). Halves agree (both negative) —
+  regime-independent failure, i.e. parameter failure.
+- **Ported to this engine** (same params, 5m data 2026-09-03→11-16, 250 USDT):
+  JUP −45.5% (643 stops), SOL −41.3% (665), SUI −49.2% (656), ARB −70.0% (432),
+  PEPE −26.6% (813). Fees 50–89 USDT = 20–35% of capital. `results_grid/port_*_5m/`.
+- **Root cause, predicted by the doctrine:** spacing = 3·ATR/10 ≈ 0.06–0.27% vs
+  round-trip cost 0.04% + forced-exit slip — the spacing check flags 3 of 5 symbols
+  live (< 3×). The ±1.5·ATR range exits constantly; the 1·ATR stop fires hundreds of
+  times before the 12-bar re-center ever engages. Tight range + tight stop = churn
+  liquidation loop.
+- **Causal fixes vs the original** (which we did *not* carry over): grid lines/ER gate
+  computed from bar *i*'s close were applied to bar *i*'s fills (look-ahead) — here
+  gates use the previous bar and rebuilt ranges bind from the next bar; funding is
+  charged on inventory held at the funded bar's close, not on positions opened later
+  that same bar; stops trigger intrabar on low/high (theirs: close-only).
+- Windows differ (theirs: last 60d live at run time; port: 2026-09-03→11-16), so this
+  is a directional confirmation, not a tick-equal comparison. Next step per the
+  original's own checklist: sweep `k_atr`/`er_max` on a first half only, lock, then
+  evaluate once on the second half — on this engine via repeated `run_grid.py` calls.
 
 ## Caveats (from the audited source engine — do not ignore)
 

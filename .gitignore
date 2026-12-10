@@ -9,6 +9,7 @@ quant_lab/quant_lab/paper_run.old
 
 # Datos crudos: grandes y regenerables con fetch_binance.py
 quant_lab/quant_lab/data/
+quant_lab/quant_lab/data_5m_recent/
 quant_lab/quant_lab/data_snapshots/**/*.csv
 
 # Trades por operación: ~15-45 MB por corrida

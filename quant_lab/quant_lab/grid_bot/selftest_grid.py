@@ -231,5 +231,61 @@ check("ATR range symmetric around creation close, width 2*k*ATR",
       and abs((hi17 - lo17) - 40.0 * atr17) < 1e-6,
       f"(px={px17}, atr={atr17:.4f}, range={lo17:.2f}-{hi17:.2f})")
 
+# 18. ER gate (buys only, causal): monotonic trend ER~1 blocks long opens at 0.30
+cfg18 = GridConfig(symbol="T", lower=90, upper=110, num_grids=10, grid_type="arithmetic",
+                   investment_usd=1000.0, leverage=1.0, use_funding=False)
+r18_off = run_backtest(cfg18, trend, start_idx=30)   # trend list from check 15
+cfg18g = GridConfig(symbol="T", lower=90, upper=110, num_grids=10, grid_type="arithmetic",
+                    investment_usd=1000.0, leverage=1.0, use_funding=False, er_gate_max=0.30)
+r18_gate = run_backtest(cfg18g, trend, start_idx=30)
+lo_off = sum(1 for f in r18_off.fills if f["action"] == "open" and f["cell_mode"] == "long")
+lo_gate = sum(1 for f in r18_gate.fills if f["action"] == "open" and f["cell_mode"] == "long")
+check("ER gate blocks long opens in trend (ER~1 >= 0.30), off allows them",
+      lo_gate == 0 and lo_off > 0, f"(gate long opens={lo_gate}, off={lo_off})")
+
+# 19. no-same-bar round trip: plunge+recover in ONE bar fabricates trips unless blocked
+bars19 = [bar(1, 100, 100, 89, 100)]
+cfg19 = GridConfig(symbol="T", lower=90, upper=110, num_grids=10, grid_type="arithmetic",
+                   investment_usd=1000.0, leverage=1.0, use_funding=False)
+r19_off = run_backtest(cfg19, bars19)
+cfg19b = GridConfig(symbol="T", lower=90, upper=110, num_grids=10, grid_type="arithmetic",
+                    investment_usd=1000.0, leverage=1.0, use_funding=False,
+                    no_same_bar_roundtrip=True)
+r19_on = run_backtest(cfg19b, bars19)
+check("no-same-bar-roundtrip blocks same-bar closes (0 trips vs 5 ungated)",
+      r19_on.round_trips == 0 and r19_off.round_trips == 5,
+      f"(on={r19_on.round_trips}, off={r19_off.round_trips})")
+
+# 20. forced-exit slippage: trailing fill at 97.02 slips 0.1% against -> 96.92298
+cfg20 = GridConfig(symbol="T", lower=90, upper=110, num_grids=10, grid_type="arithmetic",
+                   investment_usd=1000.0, leverage=1.0, maker_fee_pct=0.02, taker_fee_pct=0.05,
+                   trail_mode="pct", trail_pct=2.0, use_funding=False, forced_slip_pct=0.1)
+r20 = run_backtest(cfg20, bars9)
+tf20 = [f for f in r20.fills if f["reason"] == "trailing-stop"]
+check("forced slip applied to trailing exit (97.02 * 0.999)",
+      len(tf20) == 1 and abs(tf20[0]["level"] - 97.02 * 0.999) < 1e-6,
+      f"({tf20[0]['level'] if tf20 else None})")
+
+# 21. stop-resume: stop force-closes, 2 flat bars, rebuild [79,99], trading resumes
+cfg21 = GridConfig(symbol="T", lower=90, upper=110, num_grids=10, grid_type="arithmetic",
+                   investment_usd=1000.0, leverage=1.0, maker_fee_pct=0.02, taker_fee_pct=0.05,
+                   stop_bottom=85.0, use_funding=False, stop_resume_cooldown_bars=2)
+bars21 = [bar(1, 100, 100, 89, 89), bar(2, 89, 89, 84, 84),
+          bar(3, 89, 89, 89, 89), bar(4, 89, 89, 89, 89), bar(5, 89, 101, 89, 101)]
+r21 = run_backtest(cfg21, bars21)
+flat3 = not any(f["ts"] == 3 for f in r21.fills)
+check("stop-resume: stops_count=1, no halt, flat during cooldown, range rebuilt",
+      r21.stops_count == 1 and r21.bars_total == 5 and flat3
+      and abs(r21.final_lower - 79.0) < 1e-9 and r21.final_net_qty < 0,
+      f"(stops={r21.stops_count}, bars={r21.bars_total}, net_qty={r21.final_net_qty:.4f})")
+
+# 22. ATR range centered on EMA midline at creation (lags close in an uptrend)
+lo22, hi22, st22, atr22 = suggest_range_atr(bars17, 30, 20.0, midline_span=50)
+import pandas as _pd  # noqa: E402
+ema29 = float(_pd.Series([b.close for b in bars17]).ewm(span=50, adjust=False).mean().iloc[29])
+check("ATR range centered on EMA50 at creation when midline_span set",
+      abs((lo22 + hi22) / 2 - ema29) < 1e-9 and ema29 < bars17[29].close,
+      f"(center={(lo22 + hi22) / 2:.4f}, ema50={ema29:.4f}, close={bars17[29].close})")
+
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)

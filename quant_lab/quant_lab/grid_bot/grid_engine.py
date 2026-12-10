@@ -82,6 +82,24 @@ class GridConfig:
     # explicit) and rebuild the same-shaped range around the current close.
     # 0 = off. Bar-close based (not per-tick) to avoid chasing.
     recenter_after_bars: int = 0
+    # Kaufman efficiency-ratio gate (long buys only, causal: previous bar's ER).
+    # ER near 1 = directional trend, near 0 = chop. 0 = off.
+    er_gate_max: float = 0.0
+    er_len: int = 20
+    # Re-centering center: EMA(midline_span) at the recenter bar instead of the
+    # raw close (0 = close). Mirrors the EMA-midline grid design.
+    midline_span: int = 0
+    # Conservative fill rule: a cell opened during bar i cannot close during
+    # bar i (sells only cells held before the bar), avoiding fabricated
+    # same-bar round trips from OHLC sweeps. False = audited sweep behavior.
+    no_same_bar_roundtrip: bool = False
+    # Extra adverse slippage (%) applied to forced exits (stop / re-center /
+    # trailing-stop taker closes). 0 = fills exactly at trigger/bound.
+    forced_slip_pct: float = 0.0
+    # Stop behavior: 0 = halt forever (venue bot stopped). >0 = after a stop
+    # force-close, stay flat that many bars, then rebuild the range around the
+    # current midline/close and resume (no inventory during cooldown).
+    stop_resume_cooldown_bars: int = 0
 
     def __post_init__(self):
         if self.upper <= self.lower:
@@ -183,6 +201,7 @@ class Cell:
     qty: float = 0.0
     stop_price: Optional[float] = None   # trailing stop (ratchets at each close)
     blocked_bar: int = -1                # bar index until which re-open is blocked (trail-exit bar)
+    open_bar: int = -1                   # bar index where the held lot opened
 
     @property
     def open_trigger(self) -> float:
@@ -252,6 +271,7 @@ class Result:
     forced_cells: int = 0
     fills: list = field(default_factory=list)
     recenters: int = 0
+    stops_count: int = 0
     max_gross_inventory_usd: float = 0.0   # worst inventory excursion (USD notional)
     min_net_equity: float = 0.0            # worst net PnL point (realized+unrealized+funding)
     init_lower: float = 0.0
@@ -280,7 +300,8 @@ class Result:
             bars_total=self.bars_total, bars_in_range=self.bars_in_range,
             pct_in_range=100.0 * self.bars_in_range / max(self.bars_total, 1),
             final_net_qty=self.final_net_qty, stopped=bool(self.stop_hit),
-            recenters=self.recenters, max_gross_inventory_usd=self.max_gross_inventory_usd,
+            recenters=self.recenters, stops_count=self.stops_count,
+            max_gross_inventory_usd=self.max_gross_inventory_usd,
             min_net_equity=self.min_net_equity,
             init_lower=self.init_lower, init_upper=self.init_upper,
             final_lower=self.final_lower, final_upper=self.final_upper,
@@ -333,6 +354,20 @@ def _adx_series(bars: list[Bar], n: int = 14) -> np.ndarray:
     return dx.ewm(alpha=1.0 / n, adjust=False, min_periods=n).mean().to_numpy()
 
 
+def _ema_series(bars: list[Bar], span: int) -> np.ndarray:
+    c = pd.Series([b.close for b in bars], dtype=float)
+    return c.ewm(span=span, adjust=False).mean().to_numpy()
+
+
+def _er_series(bars: list[Bar], n: int) -> np.ndarray:
+    """Kaufman efficiency ratio (causal): |change over n| / sum|1-bar changes|.
+    Near 1 = directional trend, near 0 = chop. NaN until n bars."""
+    c = pd.Series([b.close for b in bars], dtype=float)
+    num = c.diff(n).abs()
+    den = c.diff().abs().rolling(n).sum()
+    return (num / den.replace(0.0, np.nan)).to_numpy()
+
+
 def run_backtest(cfg: GridConfig, bars: list[Bar], start_idx: int = 0) -> Result:
     if not bars:
         raise ValueError("no bars given")
@@ -350,6 +385,8 @@ def run_backtest(cfg: GridConfig, bars: list[Bar], start_idx: int = 0) -> Result
 
     atr = _atr_series(bars, 14) if cfg.trail_mode == "atr" else None
     adx = _adx_series(bars, 14) if cfg.adx_gate_thresh > 0 else None
+    er = _er_series(bars, cfg.er_len) if cfg.er_gate_max > 0 else None
+    ema_mid = _ema_series(bars, cfg.midline_span) if cfg.midline_span > 0 else None
 
     cur_lower, cur_upper = cfg.lower, cfg.upper
     stop_bottom, stop_top = cfg.stop_bottom, cfg.stop_top
@@ -387,8 +424,14 @@ def run_backtest(cfg: GridConfig, bars: list[Bar], start_idx: int = 0) -> Result
             a_prev = adx[bar_i - 1]
             if np.isfinite(a_prev) and a_prev >= cfg.adx_gate_thresh:
                 return
+        # ER gate (buys only, causal: previous bar's ER). Sells/shorts unaffected.
+        er_block_buys = False
+        if er is not None and bar_i > 0 and np.isfinite(er[bar_i - 1]):
+            er_block_buys = er[bar_i - 1] >= cfg.er_gate_max
         for cell in by_open.get(round(level, 10), []):
             if cell.state != "waiting_open" or cell.blocked_bar == bar_i:
+                continue
+            if er_block_buys and cell.mode == "long":
                 continue
             cap = cfg.max_long_cells if cell.mode == "long" else cfg.max_short_cells
             if cap is not None:
@@ -401,6 +444,7 @@ def run_backtest(cfg: GridConfig, bars: list[Bar], start_idx: int = 0) -> Result
             equity -= f
             cell.basis = cell.open_trigger
             cell.open_fee = f
+            cell.open_bar = bar_i
             cell.state = "waiting_close"
             dist = _trail_dist(cell.basis, bar_i, bar_i - 1) if cfg.trail_mode != "off" else None
             if dist is not None:
@@ -408,10 +452,12 @@ def run_backtest(cfg: GridConfig, bars: list[Bar], start_idx: int = 0) -> Result
                 cell.stop_price = cell.basis - sign * dist
             record(ts, cell, "open", cell.open_trigger, f, 0.0, "grid-open")
 
-    def process_close(level: float, ts: int):
+    def process_close(level: float, ts: int, bar_i: int):
         nonlocal equity
         for cell in by_close.get(round(level, 10), []):
             if cell.state != "waiting_close":
+                continue
+            if cfg.no_same_bar_roundtrip and cell.open_bar == bar_i:
                 continue
             px = cell.close_trigger
             basis = cell.basis if cell.basis is not None else cell.open_trigger
@@ -428,9 +474,16 @@ def run_backtest(cfg: GridConfig, bars: list[Bar], start_idx: int = 0) -> Result
             cell.open_fee = 0.0
             cell.stop_price = None
 
+    def _forced_px(cell: Cell, px: float) -> float:
+        """Forced-exit price after extra adverse slippage (long sells slip down,
+        short buy-backs slip up)."""
+        s = cfg.forced_slip_pct / 100.0
+        return px * (1 - s) if cell.mode == "long" else px * (1 + s)
+
     def close_taker(cell: Cell, px: float, ts: int, reason: str):
-        """Exit a held cell at taker (trailing-stop trigger)."""
+        """Exit a held cell at taker (trailing-stop / re-center trigger)."""
         nonlocal equity
+        px = _forced_px(cell, px)
         basis = cell.basis if cell.basis is not None else cell.open_trigger
         gross = cell.signed_qty * (px - basis)
         f = fee(px, cell.qty, cfg.taker_fee_pct)
@@ -450,13 +503,14 @@ def run_backtest(cfg: GridConfig, bars: list[Bar], start_idx: int = 0) -> Result
         for cell in cells:
             if cell.state != "waiting_close" or cell.basis is None:
                 continue
-            gross = cell.signed_qty * (px - cell.basis)
-            f = fee(px, cell.qty, cfg.taker_fee_pct)
+            fpx = _forced_px(cell, px)
+            gross = cell.signed_qty * (fpx - cell.basis)
+            f = fee(fpx, cell.qty, cfg.taker_fee_pct)
             res.fees_paid += f
             res.fills_count += 1
             res.realized_pnl += gross - cell.open_fee - f
             equity += gross - f
-            record(ts, cell, "close", px, f, gross, reason)
+            record(ts, cell, "close", fpx, f, gross, reason)
             cell.state = "waiting_open"
             cell.basis = None
             cell.open_fee = 0.0
@@ -514,24 +568,86 @@ def run_backtest(cfg: GridConfig, bars: list[Bar], start_idx: int = 0) -> Result
         return sum(c.signed_qty * (px - c.basis) - c.open_fee
                    for c in cells if c.state == "waiting_close")
 
+    def _track(bar: Bar):
+        nonlocal peak_net
+        net_eq = equity + net_unrealized(bar.close)
+        peak_net = max(peak_net, net_eq)
+        res.max_drawdown = max(res.max_drawdown, peak_net - net_eq)
+        res.min_net_equity = min(res.min_net_equity, net_eq)
+        gross_inv = sum(c.qty * bar.close for c in cells if c.state == "waiting_close")
+        res.max_gross_inventory_usd = max(res.max_gross_inventory_usd, gross_inv)
+
+    def rebuild_around(center: float):
+        """Rebuild the same-shaped range around `center`; stops shift with it.
+        Inventory must already be flat (caller liquidates first)."""
+        nonlocal levels, cells, by_open, by_close, cur_lower, cur_upper
+        nonlocal stop_bottom, stop_top, outside_streak
+        if cfg.grid_type == "geometric":
+            ratio = cur_upper / cur_lower
+            new_lower = center / math.sqrt(ratio)
+            new_upper = center * math.sqrt(ratio)
+        else:
+            width = cur_upper - cur_lower
+            new_lower = max(center - width / 2.0, 1e-9)
+            new_upper = new_lower + width
+        if stop_bottom is not None:
+            stop_bottom *= new_lower / cur_lower
+        if stop_top is not None:
+            stop_top *= new_upper / cur_upper
+        cur_lower, cur_upper = new_lower, new_upper
+        if cfg.grid_type == "arithmetic":
+            step = (cur_upper - cur_lower) / cfg.num_grids
+            levels = [cur_lower + i * step for i in range(cfg.num_grids + 1)]
+        else:
+            ratio = (cur_upper / cur_lower) ** (1.0 / cfg.num_grids)
+            levels = [cur_lower * (ratio ** i) for i in range(cfg.num_grids + 1)]
+        cells = build_cells(levels, center, cfg)
+        by_open, by_close = {}, {}
+        for cell in cells:
+            by_open.setdefault(round(cell.open_trigger, 10), []).append(cell)
+            by_close.setdefault(round(cell.close_trigger, 10), []).append(cell)
+        outside_streak = 0
+
     last_px = bars[start_idx].open
+    cooldown_left = 0
+    rebuild_pending = False
     for rel, bar in enumerate(bars[start_idx:]):
         bar_i = start_idx + rel
         res.bars_total += 1
         if cur_lower <= bar.low and bar.high <= cur_upper:
             res.bars_in_range += 1
 
-        # stop bounds first — a real bot halts the instant one is touched;
+        # post-stop cooldown: flat bars, then rebuild around the prior center
+        if rebuild_pending:
+            if cooldown_left > 0:
+                cooldown_left -= 1
+            if cooldown_left > 0:
+                last_px = bar.close
+                _track(bar)
+                continue
+            center = (float(ema_mid[bar_i - 1]) if ema_mid is not None and bar_i > 0
+                      and np.isfinite(ema_mid[bar_i - 1]) else bars[bar_i - 1].close)
+            rebuild_around(center)
+            rebuild_pending = False
+
+        # stop bounds first — a real bot liquidates the instant one is touched;
         # gap-through fills at the bound (conservative, documented)
+        hit = None
         if stop_bottom is not None and bar.low <= stop_bottom:
-            res.stop_hit = (bar.ts, stop_bottom, "bottom")
-            force_close(stop_bottom, bar.ts, "stop-bottom")
-            last_px = stop_bottom
-            break
-        if stop_top is not None and bar.high >= stop_top:
-            res.stop_hit = (bar.ts, stop_top, "top")
-            force_close(stop_top, bar.ts, "stop-top")
-            last_px = stop_top
+            hit = ("bottom", stop_bottom)
+        elif stop_top is not None and bar.high >= stop_top:
+            hit = ("top", stop_top)
+        if hit is not None:
+            if res.stop_hit is None:
+                res.stop_hit = (bar.ts, hit[1], hit[0])
+            force_close(hit[1], bar.ts, f"stop-{hit[0]}")
+            res.stops_count += 1
+            last_px = hit[1]
+            if cfg.stop_resume_cooldown_bars > 0:
+                cooldown_left = cfg.stop_resume_cooldown_bars
+                rebuild_pending = True
+                _track(bar)
+                continue
             break
 
         # trailing stops set at previous closes bind during this bar
@@ -542,7 +658,7 @@ def run_backtest(cfg: GridConfig, bars: list[Bar], start_idx: int = 0) -> Result
         for a, b in zip(waypoints, waypoints[1:]):
             for lv in _leg_levels(levels, a, b):
                 process_open(lv, bar.ts, bar_i)
-                process_close(lv, bar.ts)
+                process_close(lv, bar.ts, bar_i)
 
         # funding on inventory held at this bar's close
         if cfg.use_funding and bar.funding_rate != 0.0:
@@ -567,39 +683,12 @@ def run_backtest(cfg: GridConfig, bars: list[Bar], start_idx: int = 0) -> Result
                     close_taker(cell, bar.close, bar.ts, "recenter")
                     res.round_trips += 1
             res.recenters += 1
-            if cfg.grid_type == "geometric":
-                ratio = cur_upper / cur_lower
-                new_lower = bar.close / math.sqrt(ratio)
-                new_upper = bar.close * math.sqrt(ratio)
-            else:
-                width = cur_upper - cur_lower
-                new_lower = max(bar.close - width / 2.0, 1e-9)
-                new_upper = new_lower + width
-            if stop_bottom is not None:
-                stop_bottom *= new_lower / cur_lower
-            if stop_top is not None:
-                stop_top *= new_upper / cur_upper
-            cur_lower, cur_upper = new_lower, new_upper
-            if cfg.grid_type == "arithmetic":
-                step = (cur_upper - cur_lower) / cfg.num_grids
-                levels = [cur_lower + i * step for i in range(cfg.num_grids + 1)]
-            else:
-                ratio = (cur_upper / cur_lower) ** (1.0 / cfg.num_grids)
-                levels = [cur_lower * (ratio ** i) for i in range(cfg.num_grids + 1)]
-            cells = build_cells(levels, bar.close, cfg)
-            by_open, by_close = {}, {}
-            for cell in cells:
-                by_open.setdefault(round(cell.open_trigger, 10), []).append(cell)
-                by_close.setdefault(round(cell.close_trigger, 10), []).append(cell)
-            outside_streak = 0
+            center = (float(ema_mid[bar_i]) if ema_mid is not None
+                      and np.isfinite(ema_mid[bar_i]) else bar.close)
+            rebuild_around(center)
 
         last_px = bar.close
-        net_eq = equity + net_unrealized(bar.close)
-        peak_net = max(peak_net, net_eq)
-        res.max_drawdown = max(res.max_drawdown, peak_net - net_eq)
-        res.min_net_equity = min(res.min_net_equity, net_eq)
-        gross_inv = sum(c.qty * bar.close for c in cells if c.state == "waiting_close")
-        res.max_gross_inventory_usd = max(res.max_gross_inventory_usd, gross_inv)
+        _track(bar)
 
     res.final_net_qty = sum(c.signed_qty for c in cells if c.state == "waiting_close")
     res.final_unrealized = net_unrealized(last_px)
