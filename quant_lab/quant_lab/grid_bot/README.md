@@ -103,6 +103,37 @@ net **−196.62 (−1.97%)**, MaxDD **3.09%**, 42 trailing exits, 0 cells left a
 → net **−147.07 (−1.47%)**, MaxDD **2.38%**, 56 trailing exits. One window only —
 promising mechanics, not validated edge; run the neighborhood checks before trusting it.
 
+## All-12-pairs sweep (`run_grid_all.py`, 2026-12-10)
+
+Same config on every scanner-registry pair (Binance symbols, 1h data fetched to
+2026-11-16; creation = listing + 30d auto-range, so windows differ per pair — newer
+listings start later: HYPE 2025-05-30, XAUT/NVDA 2026-03-26, SPCX 2026-05-21).
+Full outputs: `results_grid/ALL12_baseline/`, `ALL12_trailpct2/`, `ALL12_trailatr2/`
+(per-pair reports + `summary.csv`). Every pair eventually hit its ±5% stop bound.
+
+| Pair | Baseline net % (MaxDD %) | Trail pct2 net % | Trail ATR2 net % |
+|---|---:|---:|---:|
+| ARB/USD | **+11.83** (19.1) | −10.20 | −9.66 |
+| SUI/USD | +2.14 (1.3) | +0.69 | **+1.27** |
+| SOL/USD | +0.58 (10.8) | −5.13 | −5.24 |
+| NVDA/USD | +0.26 (2.2) | −0.66 | −0.51 |
+| JUP/USD | −0.01 (6.5) | −5.17 | −0.55 |
+| 1000PEPE/USD | −2.23 (1.9) | −0.73 | −0.99 |
+| SPCX/USD | −9.52 (11.9) | −7.01 | −7.18 |
+| XAU/USD | −14.40 (15.2) | −3.71 | −2.12 |
+| HYPE/USD | −14.82 (18.3) | −2.16 | −1.77 |
+| XRP/USD | −15.83 (26.7) | −20.34 | −22.31 |
+| BTC/USD | −18.52 (19.1) | −1.97 | −1.47 |
+| ETH/USD | −19.63 (19.1) | −2.70 | −2.21 |
+| **Mean** | **−6.68** | **−4.74** | **−4.39** |
+
+Honest read: trailing stops are **tail insurance, not alpha** — they collapse MaxDD
+(19%→~2–3% on BTC/ETH) and rescue trend-breakout pairs, but they *destroy* the pairs
+where patient harvesting worked (ARB +11.83% → −10%, SOL +0.58% → −5%) and even hurt
+XRP (−15.8% → −22.3%, churn). No variant is profitable across the universe (only SUI
+stays positive under all three). Range/stop/trail tuning per pair is the whole game;
+treat every cell above as configuration-specific, not a pair verdict.
+
 ## Caveats (from the audited source engine — do not ignore)
 
 - **A bar is not a tick.** Fills use a conservative OHLC sweep (bull: open→low→high→close;

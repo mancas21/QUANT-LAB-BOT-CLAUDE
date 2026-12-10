@@ -142,17 +142,19 @@ engine, walk-forward, CLI). Each design = signal core + gates + exit/risk:
 | S09 | LSR Liquidity Sweep Reversal | sweep of N-bar extreme + reclaim |
 | S10 | TSM Vol-Targeted Momentum | N-bar return / realised vol, hysteresis |
 
-### 3.6 Data (`data/` — 9 CSVs, 71.8 MB, git-ignored)
+### 3.6 Data (`data/` — 18 CSVs, ~81 MB, git-ignored)
 
-BTC/ETH/SOL USDT-M perps, **2024-01-01 → 2026-11-16**, columns:
-`open_time` (ms), `open, high, low, close, volume, funding_rate`. Verified: 0 gaps,
-0 bad bars, 0 NaN, 0 duplicates.
+USDT-M perps, columns: `open_time` (ms), `open, high, low, close, volume, funding_rate`.
+Original lab set verified: 0 gaps, 0 bad bars, 0 NaN, 0 duplicates.
 
-| Timeframe | Bars per pair | Files |
+| Timeframe | Bars | Files |
 |---|---:|---|
-| 1h | 25,224 | `BTCUSDT_1h.csv`, `ETHUSDT_1h.csv`, `SOLUSDT_1h.csv` |
-| 15m | 100,896 | `BTCUSDT_15m.csv`, `ETHUSDT_15m.csv`, `SOLUSDT_15m.csv` |
-| 5m | 302,688 | `BTCUSDT_5m.csv`, `ETHUSDT_5m.csv`, `SOLUSDT_5m.csv` |
+| 1h | 25,224/pair | BTC, ETH, SOL, XRP, SUI, ARB, 1000PEPE (2024-01-01 → 2026-11-16); JUP 24,486 (from 2024-01-31); HYPE 12,854 (from listing 2025-05-30); XAUT + NVDA 5,650 (from 2026-03-26); SPCX 4,316 (from 2026-05-21) |
+| 15m | 100,896/pair | BTC, ETH, SOL only |
+| 5m | 302,688/pair | BTC, ETH, SOL only |
+
+The 9 extra 1h files (XRP/HYPE/SUI/XAUT/SPCX/NVDA/ARB/JUP/1000PEPE) were fetched
+2026-12-10 for the all-12 grid sweep (§3.10) — early-month 404s are listing dates, not gaps.
 
 - `data_snapshots/` (68.9 MB): pre-refresh copy of all 9 CSVs (2026-11-17) + SHA-256 manifest
   (the manifest is versioned; the CSVs are ignored).
@@ -200,7 +202,7 @@ same `data/` CSVs. Research/backtest only (no orders/keys). See `grid_bot/README
 | `presets.py` | Exchange presets `binance` / `okx` / `pionex` (creation-screen defaults; VIP-0 perp fees maker 0.02% / taker 0.05%). |
 | `run_grid.py` | CLI: auto range (first N days, causal) or manual `--lower/--upper`; `--grids/--type/--leverage/--investment/--stop-buffer-pct/--trail-mode pct|atr`; writes `report.md`/`results.csv`/`trades.csv`. |
 | `selftest_grid.py` | 19 hand-computed checks — all passing. |
-| `results_grid/` | 6 demo runs on real data (BTC 1h & 5m, ETH 1h, SOL 1h auto-range stop-halted on breakout, −19.6%…+0.6% of margin; BTC 1h with trailing stop pct2/atr2: −1.97% / −1.47%, MaxDD 3.1% / 2.4%). Mechanics mirror, not an edge claim. |
+| `results_grid/` | Demo runs: BTC 1h & 5m, ETH/SOL 1h, trail variants, **plus ALL12 sweeps** (`run_grid_all.py`: all 12 scanner pairs × baseline/trail-pct2/trail-atr2, 2026-12-10). Baseline mean −6.68% (ARB +11.83% best, ETH −19.63% worst; all stop-halted); trailing cuts MaxDD ~19%→2–3% but destroys harvesting winners (ARB +11.8%→−10%) — insurance, not alpha. Mechanics mirror, not an edge claim. |
 
 ### 3.11 Multi-venue data + measurement track (`multivenue/`)
 
@@ -225,7 +227,7 @@ USD→reference units in `fetch_venues`. Live-verified comparable deltas across 
 | Area | Files | Size |
 |---|---:|---:|
 | Code + docs (repo root + runtime) | ~23 | ~0.4 MB |
-| `data/` | 9 | 71.8 MB |
+| `data/` | 18 | ~81 MB |
 | `data_snapshots/` | 10 | 68.9 MB |
 | `results/` + `results_stress/` + `results_5m_real/` | 9 | 117.1 MB |
 | `results_archive/` | 22 | 215.6 MB |
