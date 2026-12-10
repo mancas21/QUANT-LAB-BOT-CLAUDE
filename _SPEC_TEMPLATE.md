@@ -1,7 +1,7 @@
 # SPEC: <strategy_id>   (file: strategies/<strategy_id>.py)
 
 ## Source
-- Origin: TradingView / Stonehill Forex / QuantConnect / Quantpedia / other
+- Origin: QuantConnect / Quantpedia / textbook / other (Python implementations only)
 - File or URL:
 - Author / version:
 - Original type: [ ] complete strategy  [ ] indicator only (rules built by me)  [ ] NNFX system
@@ -61,7 +61,7 @@ What market behaviour does this exploit? (trend continuation, mean reversion, br
 ## Results (filled by run.py, never by hand)
 - Return / MaxDD / Win% / PF / Trades / B&H return / vs B&H:
 - Three-slice returns:
-- Verified in TradingView Strategy Tester: [ ] yes  [ ] no   difference:
+- Independently recomputed in Python (selftest / hand check): [ ] yes  [ ] no   difference:
 - Forward test stage: [ ] not started  [ ] paper  [ ] small size  [ ] scaled
 
 ## Variations worth testing (each needs a reason, no blind optimisation)

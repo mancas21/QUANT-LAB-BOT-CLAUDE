@@ -1,6 +1,6 @@
 # quant_lab - strategy vetting engine (research only, no live orders)
 
-Pipeline: COLLECT -> SPEC -> ENGINE -> RANK -> VERIFY (TradingView) -> FORWARD (paper, small, scale)
+Pipeline: COLLECT -> SPEC -> ENGINE -> RANK -> FORWARD (paper, small, scale). Python only.
 
 See `AUDIT.md` for the full architecture & math audit (2026-10-07): engine verified
 12/12 selftest checks, one real trade independently recomputed to machine precision,
@@ -14,7 +14,6 @@ findings fixed, and the pipeline run on real data.
 - `live.py`        PAPER trading runner: follows a strategy on live closed bars, paper ledger + equity in `state/`. No order code, no API keys.
 - `strategies/`    one .py per source strategy (placeholders + real examples). Each exposes `STRATEGY` or `STRATEGIES`
 - `specs/`         `_SPEC_TEMPLATE.md`: copy to `<strategy_id>.md`, one per strategy
-- `pine/`          `strategy_template.pine`: Pine v6 with matching execution/cost settings for verification
 - `data/`          put `<SYMBOL>_<TF>.csv` here, e.g. `SOLUSDT_15m.csv` (time, open, high, low, close[, volume, funding_rate])
 
 ## Use

@@ -5,7 +5,7 @@
 > **What it is not:** an execution bot. There is no order-placement code, no API keys,
 > no account connection — only public Binance endpoints.
 >
-> Pipeline: **COLLECT → SPEC → ENGINE → RANK → VERIFY (TradingView) → FORWARD (paper)**
+> Pipeline: **COLLECT → SPEC → ENGINE → RANK → FORWARD (paper)** — Python only
 
 _Last verified by running code: 2026-12-10. Engine selftest: **12/12 PASS**; grid selftest: **19/19 PASS**.
 Active single-asset strategy set: **empty** (first generation archived; a 20-strategy
@@ -34,9 +34,7 @@ grid bot track** mirroring Binance/OKX/Pionex futures grids is ready in `grid_bo
    any strategy that fails the look-ahead gate, computes metrics (return, MaxDD, win rate,
    profit factor, Sharpe, Calmar, exposure, three-slice returns), applies the four gates
    (below) and writes the deliverables.
-5. **VERIFY — `pine/strategy_template.pine`**: a Pine Script v6 template with matching
-   execution/cost settings to reproduce a backtest in TradingView's Strategy Tester.
-6. **FORWARD — `live.py`**: a paper-trading runner that follows vetted strategies on live
+5. **FORWARD — `live.py`**: a paper-trading runner that follows vetted strategies on live
    *closed* bars through public endpoints, with engine-identical semantics — including a
    bar-by-bar replay (`catch_up`) after downtime, so it never back-fills at today's mark.
    State lives in `state/` (position JSON + trade ledger + equity curve per book).
@@ -122,8 +120,6 @@ To re-run any of them: copy the `.py` up to `strategies/` and its spec to `specs
   (`atr_donchian`, `breakout_atr`, `mean_revert`, `momentum_trend`, `short_meanrev`,
   `ts_momentum`, `vol_adapt`) + archive README. They record beliefs *before* results and
   the v1 bug histories ("do not regress").
-- `pine/strategy_template.pine` — Pine v6 verification template (next-bar-open,
-  `process_orders_on_close=false`, commission 0.04% = 4 bps, slippage in ticks).
 
 ### 3.5 `strategy_pack.py` — standalone designs S01–S10
 
