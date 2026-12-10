@@ -7,7 +7,7 @@
 >
 > Pipeline: **COLLECT → SPEC → ENGINE → RANK → FORWARD (paper)** — Python only
 
-_Last verified by running code: 2026-12-10. Engine selftest: **12/12 PASS**; grid selftest: **19/19 PASS**.
+_Last verified by running code: 2026-12-10. Engine selftest: **12/12 PASS**; grid selftest: **19/19 PASS**; multivenue selftest: **20/20 PASS**.
 Active single-asset strategy set: **empty** (first generation archived; a 20-strategy
 multi-pair import was tried and removed the same day — see §7). A separate **neutral
 grid bot track** mirroring Binance/OKX/Pionex futures grids is ready in `grid_bot/` (§3.10)._
@@ -55,6 +55,7 @@ positive in ≥ 2 of 3 equal time slices.
 | Self-verification | `selftest.py` — 12 honesty checks on the engine (must pass before trusting any result) |
 | Standalone research pack (archived) | `archive/strategy_pack.py` — 10 composable designs (S01–S10) with walk-forward, **not** wired into `run.py`; archived 2026-12-10 |
 | Neutral grid bot (ready) | `grid_bot/` — Binance/OKX/Pionex-mirror neutral futures grid on lab data; `results_grid/` reports |
+| Multi-venue data + measurement | `multivenue/` — Binance/OKX/Bybit/Kraken public adapters, registry, outcome ledger w/ expectancy audit, persistent flow tape (vendored from `mancas21/trading-engines`) |
 
 ## 3. Full inventory
 
@@ -201,7 +202,24 @@ same `data/` CSVs. Research/backtest only (no orders/keys). See `grid_bot/README
 | `selftest_grid.py` | 19 hand-computed checks — all passing. |
 | `results_grid/` | 6 demo runs on real data (BTC 1h & 5m, ETH 1h, SOL 1h auto-range stop-halted on breakout, −19.6%…+0.6% of margin; BTC 1h with trailing stop pct2/atr2: −1.97% / −1.47%, MaxDD 3.1% / 2.4%). Mechanics mirror, not an edge claim. |
 
-### 3.11 Size summary
+### 3.11 Multi-venue data + measurement track (`multivenue/`)
+
+Vendored 2026-12-10 from the sibling repo `mancas21/trading-engines` (read-only data
+doctrine there; validation stays here — no signals/orders crossed over). See its README.
+
+| File | Origin | Role |
+|---|---|---|
+| `http_io.py`, `types_.py`, `pairs.py`, `flow.py`, `outcomes.py`, `recorder.py`, `venues/{binance,okx,bybit,kraken}.py` | vendored verbatim | Public multi-venue adapters (no keys), canonical pair registry with per-venue symbols + price/size multipliers, fixed-window CVD, ceil-closed-bar exit selection, SQLite outcome ledger with integrity guards (raw forward returns, direction=0/basis exclusions, unclosed-bar refusal). |
+| `market_state.py` | vendored verbatim (bridge `core.py`) | Live Binance Futures state: tape delta/CVD, depth imbalance EMA, liquidations, derivatives. |
+| `ledger.py` | new | Expectancy audit over the recorder DB + significance gate (n≥50, \|t\|≥1.65). |
+| `tape.py` | new | JSONL persistence for tape/depth + fixed-interval CVD bar aggregation (bridge state alone is memory-only). |
+| `fetch_venues.py` | new | One-shot live CLI: all venues per pair, reference-scale mids, spread-normalized basis, 60 s delta, OI; failures named, absent ≠ zero. Live-verified 2026-12-10 (4/4 venues × BTC/ETH/SOL). |
+| `selftest_multivenue.py` | new | 20 offline checks — all passing. |
+
+Known gap: OKX majors contract-size (`ctVal`) normalization not yet in the registry —
+delta/OI columns are venue-native for OKX until it's measured (documented in its README).
+
+### 3.12 Size summary
 
 | Area | Files | Size |
 |---|---:|---:|
@@ -213,6 +231,7 @@ same `data/` CSVs. Research/backtest only (no orders/keys). See `grid_bot/README
 | `demo_data/` + `demo_results/` | 4 | 0.7 MB |
 | `state/` | 9 | 0.09 MB |
 | `grid_bot/` (code + demo results) | ~17 | ~0.3 MB |
+| `multivenue/` (vendored + new) | ~16 | ~0.2 MB |
 | **Total (excl. `.git/`, `__pycache__/`)** | **~117** | **~475 MB** |
 
 ## 4. How to use
