@@ -29,9 +29,9 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "multivenue"))
 
 import pairs as P  # noqa: E402
-from grid_engine import GridConfig, load_bars_csv, run_backtest  # noqa: E402
+from grid_engine import GridConfig, _atr_series, load_bars_csv, run_backtest  # noqa: E402
 from presets import get_preset  # noqa: E402
-from run_grid import bars_per_day, buy_and_hold_ret, suggest_range  # noqa: E402
+from run_grid import bars_per_day, buy_and_hold_ret, suggest_range, suggest_range_atr  # noqa: E402
 
 
 def safe(pair: str) -> str:
@@ -43,9 +43,22 @@ def run_pair(pair, cfg_kwargs, bars, preset, a):
     lb = max(10, int(round(a.lookback_days * bpd)))
     if len(bars) <= lb:
         raise ValueError(f"only {len(bars)} bars, need > {lb} for lookback")
-    lower, upper, start_idx = suggest_range(bars, lb, a.pad_pct)
-    stop_bottom = lower * (1 - a.stop_buffer_pct / 100.0) if a.stop_buffer_pct > 0 else None
-    stop_top = upper * (1 + a.stop_buffer_pct / 100.0) if a.stop_buffer_pct > 0 else None
+    creation_atr = None
+    if a.range_mode == "atr":
+        lower, upper, start_idx, creation_atr = suggest_range_atr(bars, lb, a.range_k)
+    else:
+        lower, upper, start_idx = suggest_range(bars, lb, a.pad_pct)
+        creation_atr = float(_atr_series(bars, 14)[lb - 1])
+        if not (creation_atr > 0):
+            creation_atr = None
+    if a.stop_mode == "atr":
+        if creation_atr is None:
+            raise ValueError("creation ATR unavailable for atr stops")
+        stop_bottom = lower - a.stop_atr_mult * creation_atr
+        stop_top = upper + a.stop_atr_mult * creation_atr
+    else:
+        stop_bottom = lower * (1 - a.stop_buffer_pct / 100.0) if a.stop_buffer_pct > 0 else None
+        stop_top = upper * (1 + a.stop_buffer_pct / 100.0) if a.stop_buffer_pct > 0 else None
     cfg = GridConfig(lower=lower, upper=upper, stop_bottom=stop_bottom,
                      stop_top=stop_top, **cfg_kwargs)
     res = run_backtest(cfg, bars, start_idx=start_idx)
@@ -69,6 +82,14 @@ def main():
     ap.add_argument("--stop-buffer-pct", type=float, default=5.0)
     ap.add_argument("--lookback-days", type=float, default=30.0)
     ap.add_argument("--pad-pct", type=float, default=1.0)
+    ap.add_argument("--range-mode", default="window", choices=["window", "atr"])
+    ap.add_argument("--range-k", type=float, default=20.0)
+    ap.add_argument("--stop-mode", default="pct", choices=["pct", "atr"])
+    ap.add_argument("--stop-atr-mult", type=float, default=5.0)
+    ap.add_argument("--max-long-cells", type=int, default=0)
+    ap.add_argument("--max-short-cells", type=int, default=0)
+    ap.add_argument("--adx-gate", type=float, default=0.0)
+    ap.add_argument("--recenter-after-bars", type=int, default=0)
     ap.add_argument("--trail-mode", default="off", choices=["off", "pct", "atr"])
     ap.add_argument("--trail-pct", type=float, default=2.0)
     ap.add_argument("--trail-atr-mult", type=float, default=2.0)
@@ -88,6 +109,8 @@ def main():
         use_funding=not a.no_funding,
         trail_mode=a.trail_mode, trail_pct=a.trail_pct, trail_atr_mult=a.trail_atr_mult,
         num_grids=a.grids,
+        max_long_cells=a.max_long_cells or None, max_short_cells=a.max_short_cells or None,
+        adx_gate_thresh=a.adx_gate, recenter_after_bars=a.recenter_after_bars,
     )
 
     rows = []
@@ -135,7 +158,9 @@ def main():
     L = [f"# Neutral Grid — ALL 12 scanner pairs ({a.tf}, {preset.display})", "",
          f"Config: {a.grids} {cfg_kwargs_base['grid_type']} grids, {a.direction}, "
          f"{cfg_kwargs_base['leverage']:g}x, investment {a.investment:,.0f} USDT, "
-         f"auto-range {a.lookback_days:g}d ±{a.pad_pct:g}%, stops ±{a.stop_buffer_pct:g}%, "
+         f"auto-range {a.range_mode} ({a.lookback_days:g}d), stops {a.stop_mode}, "
+         f"caps L{a.max_long_cells or '-'} S{a.max_short_cells or '-'}, "
+         f"ADX gate {a.adx_gate:g}, recenter {a.recenter_after_bars}, "
          f"trailing stop: {trail_desc}, funding {'on' if not a.no_funding else 'OFF'}", "",
          "Universe = multivenue registry (trading-engines scanner pairs), Binance symbols. "
          "OHLC-bar simulation caveats apply (see grid_bot/README.md).", "",

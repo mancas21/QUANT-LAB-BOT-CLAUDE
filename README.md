@@ -7,7 +7,7 @@
 >
 > Pipeline: **COLLECT → SPEC → ENGINE → RANK → FORWARD (paper)** — Python only
 
-_Last verified by running code: 2026-12-10. Engine selftest: **12/12 PASS**; grid selftest: **19/19 PASS**; multivenue selftest: **22/22 PASS**.
+_Last verified by running code: 2026-12-10. Engine selftest: **12/12 PASS**; grid selftest: **26/26 PASS**; multivenue selftest: **22/22 PASS**.
 Active single-asset strategy set: **empty** (first generation archived; a 20-strategy
 multi-pair import was tried and removed the same day — see §7). A separate **neutral
 grid bot track** mirroring Binance/OKX/Pionex futures grids is ready in `grid_bot/` (§3.10)._
@@ -200,8 +200,9 @@ same `data/` CSVs. Research/backtest only (no orders/keys). See `grid_bot/README
 |---|---|
 | `grid_engine.py` | Per-cell neutral grid engine: long cells below creation price, short cells above; arithmetic/geometric levels; conservative OHLC-sweep fills (maker fees); stop-bounds breach force-closes at taker and halts; **per-cell trailing stop** (pct or ATR-multiple ratchet, taker exit); perp funding on held inventory; every fill recorded. Ported from the audited ALPHA grid implementation. |
 | `presets.py` | Exchange presets `binance` / `okx` / `pionex` (creation-screen defaults; VIP-0 perp fees maker 0.02% / taker 0.05%). |
-| `run_grid.py` | CLI: auto range (first N days, causal) or manual `--lower/--upper`; `--grids/--type/--leverage/--investment/--stop-buffer-pct/--trail-mode pct|atr`; writes `report.md`/`results.csv`/`trades.csv`. |
-| `selftest_grid.py` | 19 hand-computed checks — all passing. |
+| `run_grid.py` | CLI: auto range (window or ATR-scaled, causal) or manual `--lower/--upper`; `--grids/--type/--leverage/--investment/--stop-mode pct|atr/--trail-mode pct|atr/--adx-gate/--recenter-after-bars/--max-*-cells`; spacing + worst-case-bounds checks in every report; writes `report.md`/`results.csv`/`trades.csv`. |
+| `run_grid_all.py` | Same config across all 12 scanner-registry pairs (Binance symbols). |
+| `selftest_grid.py` | 26 hand-computed checks — all passing (incl. caps, ADX gate, re-centering, ATR range). |
 | `results_grid/` | Demo runs: BTC 1h & 5m, ETH/SOL 1h, trail variants, **plus ALL12 sweeps** (`run_grid_all.py`: all 12 scanner pairs × baseline/trail-pct2/trail-atr2, 2026-12-10). Baseline mean −6.68% (ARB +11.83% best, ETH −19.63% worst; all stop-halted); trailing cuts MaxDD ~19%→2–3% but destroys harvesting winners (ARB +11.8%→−10%) — insurance, not alpha. Mechanics mirror, not an edge claim. |
 
 ### 3.11 Multi-venue data + measurement track (`multivenue/`)

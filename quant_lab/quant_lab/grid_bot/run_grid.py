@@ -35,7 +35,9 @@ import pandas as pd
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from grid_engine import GridConfig, load_bars_csv, run_backtest  # noqa: E402
+from grid_engine import (GridConfig, _atr_series, build_cells, build_levels,  # noqa: E402
+                         load_bars_csv, run_backtest, spacing_report,
+                         worst_case_bounds)
 from presets import get_preset  # noqa: E402
 
 
@@ -50,6 +52,21 @@ def suggest_range(bars, lookback_bars: int, pad_pct: float):
     hi = max(b.high for b in win)
     f = pad_pct / 100.0
     return lo / (1.0 + f), hi * (1.0 + f), lookback_bars
+
+
+def suggest_range_atr(bars, lookback_bars: int, k: float):
+    """Volatility-scaled auto range: creation close +/- k*ATR14 (causal).
+
+    Design rule from the grid doctrine: range and spacing come from volatility
+    (ATR), not from where price happens to sit. Uses ATR at the last lookback
+    bar only — nothing from the simulated future.
+    """
+    import numpy as np
+    a = float(_atr_series(bars, 14)[lookback_bars - 1])
+    if not np.isfinite(a) or a <= 0:
+        raise SystemExit("ATR14 unavailable at creation (lookback too short?)")
+    px = bars[lookback_bars - 1].close
+    return px - k * a, px + k * a, lookback_bars, a
 
 
 def bars_per_day(bars) -> float:
@@ -76,8 +93,20 @@ def main():
     ap.add_argument("--type", default=None, choices=["arithmetic", "geometric"])
     ap.add_argument("--investment", type=float, default=10_000.0)
     ap.add_argument("--leverage", type=float, default=None)
+    ap.add_argument("--range-mode", default="window", choices=["window", "atr"],
+                    help="auto range: window low/high or ATR-scaled (creation close +/- k*ATR)")
+    ap.add_argument("--range-k", type=float, default=20.0, help="ATR multiple for half-range (atr mode)")
+    ap.add_argument("--stop-mode", default="pct", choices=["pct", "atr"],
+                    help="stop bounds: %% outside range, or X ATR outside (atr needs auto range)")
+    ap.add_argument("--stop-atr-mult", type=float, default=5.0, help="ATR multiple outside range (atr stops)")
     ap.add_argument("--stop-buffer-pct", type=float, default=5.0,
                     help="% outside the range for stop bounds (0 = none)")
+    ap.add_argument("--max-long-cells", type=int, default=0, help="cap filled long cells (0 = unlimited)")
+    ap.add_argument("--max-short-cells", type=int, default=0, help="cap filled short cells (0 = unlimited)")
+    ap.add_argument("--adx-gate", type=float, default=0.0,
+                    help="pause NEW opens while ADX14 >= this (0 = off; venues suggest 20-25)")
+    ap.add_argument("--recenter-after-bars", type=int, default=0,
+                    help="re-center range after N consecutive closes outside (0 = off)")
     ap.add_argument("--lookback-days", type=float, default=30.0,
                     help="auto-range creation window in days (ignored with manual range)")
     ap.add_argument("--pad-pct", type=float, default=1.0, help="auto-range padding %% per side")
@@ -98,17 +127,33 @@ def main():
 
     if (a.lower is None) != (a.upper is None):
         raise SystemExit("--lower and --upper must be given together")
+    creation_atr = None
     if a.lower is not None:
         lower, upper, start_idx, mode = a.lower, a.upper, 0, "MANUAL"
+        if a.stop_mode == "atr":
+            raise SystemExit("--stop-mode atr needs auto range (creation ATR); use --stop-mode pct with manual range")
     else:
         lb = max(10, int(round(a.lookback_days * bpd)))
         if len(bars) <= lb:
             raise SystemExit(f"not enough bars ({len(bars)}) for {a.lookback_days}d lookback ({lb} bars)")
-        lower, upper, start_idx = suggest_range(bars, lb, a.pad_pct)
-        mode = f"AUTO ({a.lookback_days:g}d lookback, ±{a.pad_pct:g}% pad)"
+        if a.range_mode == "atr":
+            lower, upper, start_idx, creation_atr = suggest_range_atr(bars, lb, a.range_k)
+            mode = f"AUTO-ATR ({a.lookback_days:g}d lookback, ±{a.range_k:g}xATR14={creation_atr:.4g})"
+        else:
+            lower, upper, start_idx = suggest_range(bars, lb, a.pad_pct)
+            mode = f"AUTO ({a.lookback_days:g}d lookback, ±{a.pad_pct:g}% pad)"
+            creation_atr = float(_atr_series(bars, 14)[lb - 1])
+            if not (creation_atr > 0):
+                creation_atr = None
 
-    stop_bottom = lower * (1 - a.stop_buffer_pct / 100.0) if a.stop_buffer_pct > 0 else None
-    stop_top = upper * (1 + a.stop_buffer_pct / 100.0) if a.stop_buffer_pct > 0 else None
+    if a.stop_mode == "atr":
+        if creation_atr is None:
+            raise SystemExit("creation ATR unavailable for atr stops")
+        stop_bottom = lower - a.stop_atr_mult * creation_atr
+        stop_top = upper + a.stop_atr_mult * creation_atr
+    else:
+        stop_bottom = lower * (1 - a.stop_buffer_pct / 100.0) if a.stop_buffer_pct > 0 else None
+        stop_top = upper * (1 + a.stop_buffer_pct / 100.0) if a.stop_buffer_pct > 0 else None
     cfg = GridConfig(
         symbol=a.symbol, lower=lower, upper=upper, num_grids=a.grids,
         grid_type=a.type or preset.default_grid_type,
@@ -119,7 +164,11 @@ def main():
         maker_fee_pct=preset.maker_fee_pct, taker_fee_pct=preset.taker_fee_pct,
         use_funding=not a.no_funding,
         trail_mode=a.trail_mode, trail_pct=a.trail_pct, trail_atr_mult=a.trail_atr_mult,
+        max_long_cells=a.max_long_cells or None, max_short_cells=a.max_short_cells or None,
+        adx_gate_thresh=a.adx_gate, recenter_after_bars=a.recenter_after_bars,
     )
+    spacing = spacing_report(cfg, build_levels(cfg))
+    worst = worst_case_bounds(cfg, build_cells(build_levels(cfg), bars[start_idx].open, cfg))
     res = run_backtest(cfg, bars, start_idx=start_idx)
     bench = buy_and_hold_ret(bars, start_idx, a.investment)
     m = res.metrics(bench_ret_pct=bench)
@@ -142,7 +191,17 @@ def main():
         f"{cfg.direction}, {cfg.leverage:g}x, investment {cfg.investment_usd:,.0f} USDT, "
         f"maker {cfg.maker_fee_pct:g}% / taker {cfg.taker_fee_pct:g}%",
         f"Stops: {stop_bottom if stop_bottom else 'none'} / {stop_top if stop_top else 'none'} "
-        f"({a.stop_buffer_pct:g}% buffer) · {funding_note}",
+        f"({a.stop_mode} mode) · {funding_note}",
+        f"Inventory caps: long={a.max_long_cells or 'unlimited'} short={a.max_short_cells or 'unlimited'} · "
+        f"ADX gate: {(f'>= {a.adx_gate:g} pauses new opens' if a.adx_gate > 0 else 'off')} · "
+        f"Re-center: {(f'after {a.recenter_after_bars} closes outside' if a.recenter_after_bars > 0 else 'off')}",
+        f"Spacing check: min spacing {spacing['min_spacing_pct']:.3f}% vs round-trip cost "
+        f"{spacing['roundtrip_cost_pct']:.3f}% = {spacing['spacing_cost_multiple']:.1f}x "
+        f"({'OK' if spacing['spacing_ok'] else 'WARNING: spacing too tight for fees'})",
+        f"Worst case at bounds (full inventory): long@lower {worst['worst_long_at_lower']:+,.0f} USDT, "
+        f"short@upper {worst['worst_short_at_upper']:+,.0f} USDT "
+        f"({100*worst['worst_long_at_lower']/a.investment:+.1f}% / "
+        f"{100*worst['worst_short_at_upper']/a.investment:+.1f}% of margin)",
         (f"Trailing stop (per cell): {a.trail_mode} "
          f"({a.trail_pct:g}% of price)" if a.trail_mode == "pct" else
          f"Trailing stop (per cell): atr ({a.trail_atr_mult:g} x ATR14)"
@@ -153,7 +212,9 @@ def main():
         f"· Unrealized: {m['unrealized']:+,.2f}",
         f"- Fees paid: {m['fees_paid']:,.2f} USDT · Fills: {m['fills']} · Round trips: {m['round_trips']} "
         f"· Trailing-stop exits: {m['trail_closes']}",
-        f"- Max drawdown (net equity): {m['max_dd_usd']:,.2f} USDT ({m['max_dd_pct_of_margin']:.2f}% of margin)",
+        f"- Max drawdown (net equity): {m['max_dd_usd']:,.2f} USDT ({m['max_dd_pct_of_margin']:.2f}% of margin) · "
+        f"Worst net point: {m['min_net_equity']:+,.2f} · Max gross inventory: "
+        f"{m['max_gross_inventory_usd']:,.0f} USDT · Re-centers: {m['recenters']}",
         f"- Open inventory at end: {m['final_net_qty']:+.6f} {a.symbol[:-4] if a.symbol.endswith('USDT') else ''}",
         f"- Buy & hold over same window: {bench:+.2f}% · Excess: {m['net_ret_pct'] - bench:+.2f} pp",
         (f"- **STOP HIT:** {res.stop_hit[2]} bound @ {res.stop_hit[1]:.6g} — inventory "

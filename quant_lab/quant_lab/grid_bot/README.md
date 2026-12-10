@@ -50,7 +50,7 @@ The creation price splits the range into cells:
 | `grid_engine.py` | Per-cell grid engine: OHLC conservative sweep fills, stop force-close, funding on held inventory, fill recording. Ported from the audited ALPHA grid implementation + lab adaptations (CSV loader, funding, exact accounting identity). |
 | `presets.py` | Exchange presets: `binance`, `okx`, `pionex` (fees, default grid type/leverage). |
 | `run_grid.py` | CLI runner: loads a lab CSV, builds the grid, simulates, writes `report.md` + `results.csv` + `trades.csv`. |
-| `selftest_grid.py` | 19 hand-computed checks (levels, modes, re-normalization, round-trip PnL, stop halt/force-close, funding sign, trailing-stop ratchet/gap/block, real-CSV load). Run first. |
+| `selftest_grid.py` | 26 hand-computed checks (levels, modes, re-normalization, round-trip PnL, stop halt/force-close, funding sign, trailing-stop ratchet/gap/block, spacing-vs-cost, worst-case bounds, inventory caps, ADX gate, re-centering, ATR range, real-CSV load). Run first. |
 | `results_grid/` | Demo runs on real data (see below). `trades.csv` is git-ignored. |
 
 ## Usage
@@ -58,7 +58,7 @@ The creation price splits the range into cells:
 ```powershell
 cd quant_lab\quant_lab\grid_bot
 
-python selftest_grid.py        # must pass 19/19 first
+python selftest_grid.py        # must pass 26/26 first
 
 # with per-cell trailing stop (2% of price, or 2x ATR14):
 python run_grid.py --symbol BTCUSDT --tf 1h --preset binance --trail-mode pct --trail-pct 2 `
@@ -127,12 +127,40 @@ Full outputs: `results_grid/ALL12_baseline/`, `ALL12_trailpct2/`, `ALL12_trailat
 | ETH/USD | −19.63 (19.1) | −2.70 | −2.21 |
 | **Mean** | **−6.68** | **−4.74** | **−4.39** |
 
+**Full-spec demo (BTC 1h, same window):** `--range-mode atr --range-k 20 --stop-mode atr
+--stop-atr-mult 5 --adx-gate 25 --trail-mode atr --trail-atr-mult 2 --recenter-after-bars 48`
+→ net **−37.38 (−0.37%)**, MaxDD **0.70%**, worst-case-at-bounds at creation only
+−11.2%/−9.4% of margin, spacing 11.9× round-trip cost, 0 re-centers (stop hit first).
+See `results_grid/BTCUSDT_1h_fullspec_demo/`. The ADX gate + ATR trailing is what
+kept inventory from accumulating into the February breakout.
+
 Honest read: trailing stops are **tail insurance, not alpha** — they collapse MaxDD
 (19%→~2–3% on BTC/ETH) and rescue trend-breakout pairs, but they *destroy* the pairs
 where patient harvesting worked (ARB +11.83% → −10%, SOL +0.58% → −5%) and even hurt
 XRP (−15.8% → −22.3%, churn). No variant is profitable across the universe (only SUI
 stays positive under all three). Range/stop/trail tuning per pair is the whole game;
 treat every cell above as configuration-specific, not a pair verdict.
+
+## Design-spec coverage (grid doctrine checklist)
+
+| Spec item | Status here |
+|---|---|
+| Neutral / directional / geometric grids | ✅ (`--direction`, `--type`) |
+| Per-cell trailing stop (pct/ATR) | ✅ `--trail-mode` |
+| Range re-centering after breakout (bar-close, N bars outside) | ✅ `--recenter-after-bars` (liquidates at taker, rebuilds range — loss lock-in is explicit in fills) |
+| Volatility-scaled range & stops (±k·ATR, spacing from ATR at creation) | ✅ `--range-mode atr`, `--stop-mode atr` |
+| Funding-aware perp modelling | ✅ from CSV `funding_rate` (`--no-funding` disables) |
+| Regime gate before deployment | ✅ ADX14 gate on new opens (`--adx-gate`) — partial: no BOS/MSS HTF or realized-vol-band filter |
+| Spacing must clear fees/slippage/funding | ✅ reported every run (`spacing_report`, warns < 3× round-trip cost; slippage/funding expectations beyond maker fee not auto-added) |
+| Worst-case (full inventory at bound) sizing | ✅ reported every run (`worst_case_bounds`) |
+| Per-side inventory caps | ✅ `--max-long-cells/--max-short-cells` |
+| Hard exit beyond bounds / max-DD kill | ✅ stop bounds (pct or ATR); max-DD kill switch not implemented (drawdown is reported, incl. worst net point + max gross inventory) |
+| Realized vs unrealized tracked separately | ✅ in every report (`realized/funding/unrealized`, accounting identity holds) |
+| Maker vs taker fills, funding in backtest | ✅ maker for grid fills, taker for stops/trails/re-centers |
+| Partial fills / queue position / tick data | ❌ not modelled — touch-fill assumption; use recorded tape (`multivenue/tape.py`) for tick replay when available |
+| Macro-event calendar avoidance | ❌ no event calendar (manual windows only) |
+| MAE / worst inventory drawdown reporting | ✅ `min_net_equity`, `max_gross_inventory_usd` in metrics/reports |
+| Testnet before live | ❌ research only — no live/testnet order code in this lab by design |
 
 ## Caveats (from the audited source engine — do not ignore)
 

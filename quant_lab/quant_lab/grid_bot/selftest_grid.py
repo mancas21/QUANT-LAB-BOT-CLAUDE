@@ -12,8 +12,10 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
-from grid_engine import (Bar, GridConfig, build_cells, build_levels,  # noqa: E402
-                         load_bars_csv, run_backtest)
+from grid_engine import (Bar, GridConfig, _atr_series, build_cells,  # noqa: E402
+                         build_levels, load_bars_csv, run_backtest,
+                         spacing_report, worst_case_bounds)
+from run_grid import suggest_range_atr  # noqa: E402
 
 results = []
 
@@ -162,6 +164,72 @@ cfg12 = GridConfig(symbol="T", lower=90, upper=110, num_grids=10, grid_type="ari
 r12 = run_backtest(cfg12, bars9)
 check("atr trail mode runs (no stops before ATR warmup)",
       r12.trail_closes == 0 and r12.final_net_qty > 0)
+
+# 12. spacing vs round-trip cost: wide spacing clears fees comfortably; tight does not
+cfg12 = GridConfig(symbol="T", lower=90, upper=110, num_grids=10, grid_type="geometric",
+                   maker_fee_pct=0.02)
+sp = spacing_report(cfg12, build_levels(cfg12))
+check("spacing check: 60-grid-equivalent spacing clears costs (multiple >= 3)",
+      sp["spacing_ok"] and sp["spacing_cost_multiple"] >= 3.0,
+      f"(spacing {sp['min_spacing_pct']:.3f}% vs RT cost {sp['roundtrip_cost_pct']:.3f}% = {sp['spacing_cost_multiple']:.1f}x)")
+cfg12b = GridConfig(symbol="T", lower=90, upper=110, num_grids=200, grid_type="geometric",
+                    maker_fee_pct=0.05)
+spb = spacing_report(cfg12b, build_levels(cfg12b))
+check("spacing check: over-tight spacing flagged (multiple < 3)",
+      not spb["spacing_ok"], f"(multiple {spb['spacing_cost_multiple']:.2f}x)")
+
+# 13. worst-case bounds: full long inventory marked at lower bound (hand value ~-20.79)
+cfg13 = GridConfig(symbol="T", lower=90, upper=110, num_grids=10, grid_type="arithmetic",
+                   investment_usd=1000.0, leverage=1.0, maker_fee_pct=0.02)
+cells13 = build_cells(build_levels(cfg13), 100.0, cfg13)
+wc = worst_case_bounds(cfg13, cells13)
+check("worst-case long book at lower bound matches hand computation",
+      abs(wc["worst_long_at_lower"] - (-20.79)) < 0.1 and wc["worst_short_at_upper"] < 0,
+      f"({wc})")
+
+# 14. inventory cap: max 1 long cell filled despite plunge through all long levels
+cfg14 = GridConfig(symbol="T", lower=90, upper=110, num_grids=10, grid_type="arithmetic",
+                   investment_usd=1000.0, leverage=1.0, max_long_cells=1, use_funding=False)
+bars14 = [bar(1, 100, 100, 89, 89), bar(2, 89, 89, 89, 89)]
+r14 = run_backtest(cfg14, bars14)
+long_opens = [f for f in r14.fills if f["action"] == "open" and f["cell_mode"] == "long"]
+check("inventory cap: exactly 1 long cell opens on plunge", len(long_opens) == 1,
+      f"(opens={len(long_opens)})")
+
+# 15. ADX regime gate: monotonic uptrend prefix (ADX high) blocks new opens; off allows
+trend = [bar(i, 100 + i, 100 + i + 0.2, 100 + i - 0.2, 100 + i + 0.5) for i in range(30)]
+trend.append(bar(30, 130, 130, 89, 89))
+cfg15 = GridConfig(symbol="T", lower=90, upper=110, num_grids=10, grid_type="arithmetic",
+                   investment_usd=1000.0, leverage=1.0, use_funding=False)
+r15_off = run_backtest(cfg15, trend, start_idx=30)
+cfg15g = GridConfig(symbol="T", lower=90, upper=110, num_grids=10, grid_type="arithmetic",
+                    investment_usd=1000.0, leverage=1.0, use_funding=False, adx_gate_thresh=25.0)
+r15_gate = run_backtest(cfg15g, trend, start_idx=30)
+opens_off = sum(1 for f in r15_off.fills if f["action"] == "open")
+opens_gate = sum(1 for f in r15_gate.fills if f["action"] == "open")
+check("ADX gate blocks opens in trend (vs ungated opens)",
+      opens_gate == 0 and opens_off > 0, f"(gate opens={opens_gate}, off opens={opens_off})")
+
+# 16. re-centering: 2 consecutive closes below range -> liquidate + rebuild around close
+cfg16 = GridConfig(symbol="T", lower=90, upper=110, num_grids=10, grid_type="arithmetic",
+                   investment_usd=1000.0, leverage=1.0, use_funding=False, recenter_after_bars=2)
+bars16 = [bar(1, 100, 100, 89, 89), bar(2, 89, 89, 89, 89), bar(3, 89, 89, 89, 89)]
+r16 = run_backtest(cfg16, bars16)
+check("re-center triggers once, rebuilds range [79,99] around close 89",
+      r16.recenters == 1 and abs(r16.final_lower - 79.0) < 1e-9
+      and abs(r16.final_upper - 99.0) < 1e-9
+      and any(f["reason"] == "recenter" for f in r16.fills),
+      f"(recenters={r16.recenters}, range={r16.final_lower}-{r16.final_upper})")
+
+# 17. ATR-scaled auto range: symmetric around creation close, width = 2*k*ATR
+bars17 = [bar(i, 100 + 0.5 * i, 100 + 0.5 * i + 0.3, 100 + 0.5 * i - 0.3, 100 + 0.5 * i + 0.2)
+          for i in range(100)]
+lo17, hi17, start17, atr17 = suggest_range_atr(bars17, 30, 20.0)
+px17 = bars17[29].close
+check("ATR range symmetric around creation close, width 2*k*ATR",
+      start17 == 30 and abs((hi17 - px17) - (px17 - lo17)) < 1e-9
+      and abs((hi17 - lo17) - 40.0 * atr17) < 1e-6,
+      f"(px={px17}, atr={atr17:.4f}, range={lo17:.2f}-{hi17:.2f})")
 
 print(f"\n{sum(results)}/{len(results)} checks passed")
 sys.exit(0 if all(results) else 1)
