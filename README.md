@@ -1,119 +1,321 @@
-# QUANT-LAB-BOT-CLAUDE
+# QUANT-LAB-BOT-CLAUDE — Full Project Inventory
 
-Laboratorio de **validación de estrategias** para perps de crypto (BTC, ETH, SOL),
-con forward test en **paper**. No es un bot de ejecución: no hay código de órdenes,
-no hay API keys y no se conecta a ninguna cuenta. Solo endpoints públicos.
+> **What this project is:** a quantitative **strategy-validation laboratory** for crypto
+> perpetual futures (BTC / ETH / SOL, USDT-M), with a forward test in **paper**.
+> **What it is not:** an execution bot. There is no order-placement code, no API keys,
+> no account connection — only public Binance endpoints.
+>
+> Pipeline: **COLLECT → SPEC → ENGINE → RANK → VERIFY (TradingView) → FORWARD (paper)**
 
-Pipeline: **COLLECT → SPEC → ENGINE → RANK → VERIFY (TradingView) → FORWARD (paper)**.
+_Last verified by running code: 2026-12-10. Engine selftest: **12/12 PASS**; grid selftest: **19/19 PASS**.
+Active single-asset strategy set: **empty** (first generation archived; a 20-strategy
+multi-pair import was tried and removed the same day — see §7). A separate **neutral
+grid bot track** mirroring Binance/OKX/Pionex futures grids is ready in `grid_bot/` (§3.10)._
 
-## Estado hoy (2026-11-17)
+---
 
-- La tarea `QuantLab_PaperHourly` está registrada y *Listo*: refresca los libros
-  cada hora al minuto :05.
-- Tres libros paper vivos, 10,000 USDT nominales cada uno:
+## 1. What it does, step by step
 
-| libro | posición | equity | vs inicio |
-|---|---|---:|---:|
-| BTC `DonchianATR_55_20_14x3.0` 1h | SHORT desde 12-nov (entrada 72,461.6; stop 73,571.4) | 9,946.85 | −0.53% |
-| ETH `TsMom_168_vol90` 1h | FLAT | 11,324.19 | **+13.24%** |
-| ETH `Breakout_ATR_55_20_14x2.0_vol1.5` 1h | FLAT | 9,808.52 | −1.91% |
+1. **COLLECT — `fetch_binance.py`**: downloads public klines + funding rates from the
+   Binance vault (`data.binance.vision`) into `data/` as `<SYMBOL>_<TF>.csv`. Closed months
+   come from monthly zips; the current month is completed with daily zips
+   (`--daily-through`), never the unfinished bar. Funding for the current month (not in the
+   vault) is paginated from the public `fapi/v1/fundingRate` endpoint.
+2. **SPEC — `specs/`**: every strategy must have a pre-registered spec (copied from
+   `_SPEC_TEMPLATE.md`) written *before* results are seen, recording source, parameters,
+   entry/exit/stop rules, look-ahead audit and expected behaviour.
+3. **ENGINE — `engine.py`**: a minimal, honest bar backtester. A strategy returns a target
+   position (+1 / −1 / 0) at each bar **close**; the engine fills the change at the next
+   bar's **open**. Fees + slippage are charged on *every* fill (including stops and the
+   final forced close); stops are checked intrabar with gap handling; funding is charged
+   on carried positions when a `funding_rate` column exists; a buy-and-hold baseline and a
+   look-ahead detector are built in.
+4. **RANK — `run.py`**: runs every strategy in `strategies/` × every CSV in `data/`, excludes
+   any strategy that fails the look-ahead gate, computes metrics (return, MaxDD, win rate,
+   profit factor, Sharpe, Calmar, exposure, three-slice returns), applies the four gates
+   (below) and writes the deliverables.
+5. **VERIFY — `pine/strategy_template.pine`**: a Pine Script v6 template with matching
+   execution/cost settings to reproduce a backtest in TradingView's Strategy Tester.
+6. **FORWARD — `live.py`**: a paper-trading runner that follows vetted strategies on live
+   *closed* bars through public endpoints, with engine-identical semantics — including a
+   bar-by-bar replay (`catch_up`) after downtime, so it never back-fills at today's mark.
+   State lives in `state/` (position JSON + trade ledger + equity curve per book).
 
-*(marks de la barra cerrada de 2026-11-17 22:00 UTC)*
+**The four gates for a "top pick":** makes money · beats buy-and-hold · ≥ 30 trades ·
+positive in ≥ 2 of 3 equal time slices.
 
-- Resultado canónico del backtest (34,5 meses, datos 2024-01-01 → 2026-11-16,
-  9 estrategias × 9 ficheros = 81 combinaciones): **1 sola pasa las cuatro
-  puertas** — `Breakout_ATR…vol1.5` en ETH 1h, **+74.9%**, MaxDD −29.9%,
-  PF 1.36, 92 trades; con costes 2x sigue en +56.9% (PF 1.28, MaxDD −31.1%).
-- La ventana **5m real** (primera vez que se mide de verdad) **no produce pick**:
-  el único positivo es `ShortMR` en BTC con **+0.4%** (PF 1.02, 33 trades),
-  52.7 pp por debajo de B&H. Los costes se comen la señal. Ver `results_5m_real/`.
+## 2. What it delivers
 
-## Estructura
+| Deliverable | Where |
+|---|---|
+| Ranked backtest report (Markdown) | `results/report.md` (+ stress / 5m variants) |
+| Machine-readable metrics per combination | `results/results.csv` (81 rows canonical) |
+| Full trade-by-trade record | `results/trades.csv` (git-ignored, ~43 MB per run) |
+| Paper forward-test books | `state/` — JSON position + `*_ledger.csv` + `*_equity.csv` |
+| Hourly paper refresh | Windows task `QuantLab_PaperHourly` → `run_paper_books.cmd/.vbs` → `paper_run.log` |
+| Audit trail | `AUDIT.md`, `REVIEW_2026-11-17.md`, `AUDIT_BTC_SHORT_2026-11-17.md` |
+| Self-verification | `selftest.py` — 12 honesty checks on the engine (must pass before trusting any result) |
+| Standalone research pack | `strategy_pack.py` — 10 composable designs (S01–S10) with walk-forward, **not** wired into `run.py` |
+| Neutral grid bot (ready) | `grid_bot/` — Binance/OKX/Pionex-mirror neutral futures grid on lab data; `results_grid/` reports |
 
-```
-quant_lab/quant_lab/            <- runtime (ruta absoluta usada por la tarea; NO mover)
-  engine.py                     backtester: fill al next open, fees+slippage, stops intrabar, funding
-  selftest.py                   12 checks de honestidad del motor
-  run.py                        grid estrategia x datos -> report.md / results.csv / trades.csv
-  fetch_binance.py              descarga klines + funding públicos a data/
-  live.py                       runner paper (barras cerradas, replay tras downtime, sin órdenes)
-  strategy_pack.py              10 diseños componibles (S01..S10) con walk-forward
-  strategies/                   una estrategia por fichero (9 en total)
-  specs/                        spec pre-registrada por estrategia (antes de ver resultados)
-  pine/                         plantilla Pine v6 para verificar en TradingView
-  data/                         9 CSV: BTC/ETH/SOL x 1h/15m/5m, 2024-01-01 -> 2026-11-16 (~80 MB)
-  data_snapshots/               copia pre-refresco + MANIFEST_SHA256 (los CSV van ignorados)
-  state/                        posición, ledger y equity de los 3 libros paper
-  results/                      CANÓNICO 17-nov (81 filas, 1 pick)
-  results_stress/               CANÓNICO 17-nov a costes 2x (8+4 bps)
-  results_5m_real/              corrida SOLO 5m (17-nov): ningún pick
-  results_archive/              corridas superadas, con fecha (ver su README)
-  demo_data/ demo_results/      corrida de ejemplo sobre datos sintéticos
-  REVIEW_2026-11-17.md          revisión: hallazgos, verificación y cambios
-  AUDIT_BTC_SHORT_2026-11-17.md  auditoría del short vivo de BTC (paridad, riesgo, forward)
-  AUDIT.md                      auditoría de arquitectura y matemática (7-oct + addendum 8-nov)
-  README.md                     guía del laboratorio (inglés)
-_SPEC_TEMPLATE.md               plantilla de spec (copia idéntica de specs/_SPEC_TEMPLATE.md)
-.zcodeignore                    exclusiones del workspace
-.gitignore                      datos, trades, state y logs fuera de git
-```
+## 3. Full inventory
 
-## Cómo se usa
+Total: **~117 files, ~475 MB** (excluding `.git/` and `__pycache__/`). Almost all of the
+weight is data/results, which are git-ignored and regenerable.
+
+### 3.1 Repo root
+
+| File | Purpose |
+|---|---|
+| `README.md` | This inventory document. |
+| `_SPEC_TEMPLATE.md` | Copy of `specs/_SPEC_TEMPLATE.md` (spec template, also kept at root). |
+| `.gitignore` | Excludes data CSVs, `trades.csv`, `state/`, logs, `__pycache__`. |
+| `.zcodeignore` | Workspace exclusions. |
+| `.git/` | Git repo, branch `main`, 2 commits (latest: `47e107d` "Audit BTC short…"). The strategy-archiving move described below is **not yet committed**. |
+
+### 3.2 Runtime — `quant_lab/quant_lab/` (14 code/doc files, 0.32 MB)
+
+> ⚠️ This absolute path is hard-coded in `run_paper_books.cmd`, `run_paper_books.vbs` and
+> `setup_task.ps1`. **Do not move/rename the folder** without editing all three and
+> re-registering the scheduled task.
+
+| File | Purpose |
+|---|---|
+| `engine.py` (10.3 KB) | Core backtester (`backtest`, `buy_and_hold`, `metrics`, `load_ohlcv`, `data_report`, `check_lookahead`, `Strategy` base class). |
+| `selftest.py` (6.6 KB) | 12 honesty checks: timing/no-look-ahead, cost closed-form, intrabar + gap stops, cost monotonicity, look-ahead detector, 40-seed null test, funding both directions. Imports `example_strategies` from `strategies/archive/` for the detector checks. |
+| `run.py` (8.1 KB) | Grid runner: discovers `strategies/*.py` (non-recursive), look-ahead gate, backs tests × data files, writes `report.md` / `results.csv` / `trades.csv`. |
+| `fetch_binance.py` (8.2 KB) | Public-data downloader (monthly + daily vault zips, funding REST tail). |
+| `live.py` (14.7 KB) | Paper runner: closed bars only, engine-faithful fills/stops/funding, `catch_up` replay after downtime, live mark-based stop protection. No orders, no keys. |
+| `strategy_pack.py` (38.5 KB) | Standalone pack of 10 composable designs S01–S10 (see §3.5) with its own engine semantics and walk-forward. Independent of `run.py`. |
+| `run_paper_books.cmd` | Hourly refresh of the 3 paper books at minute :05; rotates `paper_run.log` at 5 MB. |
+| `run_paper_books.vbs` | Windowless launcher for the `.cmd`. |
+| `setup_task.ps1` | Registers `QuantLab_PaperHourly` (hourly at :05, start-when-available, battery-friendly, 15-min limit). |
+| `paper_run.log` (209 KB) | Append-only log of the hourly paper runs. |
+| `AUDIT.md` | Architecture & math audit (2026-10-07) + addendum (2026-11-08): engine verified to machine precision, findings fixed, paper-book replay hardening. |
+| `REVIEW_2026-11-17.md` | Review & reorganisation record: duplicate-5m discovery, data refresh, canonical rotation, `git init`. |
+| `AUDIT_BTC_SHORT_2026-11-17.md` | Audit of the live BTC paper short: execution parity 13/13 vs backtest, risk in R, the static-stop finding. |
+| `README.md` (3.4 KB) | Short English lab guide (partly stale re: which strategies are active — this root README is canonical). |
+
+### 3.3 Strategies (`strategies/` — active set is EMPTY)
+
+`run.py` discovers strategies with a non-recursive `*.py` glob, so the active folder is
+intentionally empty right now. The first-generation set is preserved in
+`strategies/archive/` (8 files, 9 strategies + archive README) as a research record:
+
+| File | Label | Family | L/S | Stop |
+|---|---|---|---|---|
+| `example_strategies.py` | `SMA_cross_20_50`, `Donchian_20_10` | placeholders (engine plumbing) | both / long | none / 3% |
+| `atr_donchian.py` | `DonchianATR_55_20_14x3.0` | Donchian breakout | long+short | 3.0×ATR(14) |
+| `breakout_atr.py` | `Breakout_ATR_55_20_14x2.0_vol1.5` | breakout + ATR vol-expansion filter | long+short | 2.0×ATR(14) |
+| `mean_revert.py` | `MeanRevert_BB_20_2.0_5` | Bollinger mean reversion + time stop | long+short | 3.0×ATR(14) |
+| `momentum_trend.py` | `MomTrend_12_26_50_3` | MACD cross + MA regime filter | long+short | 3.0×ATR(14) |
+| `short_meanrev.py` | `ShortMR_8_21_0.03_0.01` | short-horizon EMA deviation fade | long+short | 1% fixed |
+| `ts_momentum.py` | `TsMom_168_vol90` | time-series momentum + vol cap | long+short | none |
+| `vol_adapt.py` | `VolAdapt_20_2.0_720_80` | band mean reversion, calm-vol regime | long+short | 3.0×ATR(14) |
+
+To re-run any of them: copy the `.py` up to `strategies/` and its spec to `specs/`.
+
+### 3.4 Specs (`specs/`)
+
+- `specs/_SPEC_TEMPLATE.md` — the pre-registration template every new strategy must copy.
+- `specs/archive/` — the 7 pre-registered specs of the archived strategies
+  (`atr_donchian`, `breakout_atr`, `mean_revert`, `momentum_trend`, `short_meanrev`,
+  `ts_momentum`, `vol_adapt`) + archive README. They record beliefs *before* results and
+  the v1 bug histories ("do not regress").
+- `pine/strategy_template.pine` — Pine v6 verification template (next-bar-open,
+  `process_orders_on_close=false`, commission 0.04% = 4 bps, slippage in ticks).
+
+### 3.5 `strategy_pack.py` — standalone designs S01–S10
+
+Self-contained (own engine, walk-forward, CLI). Each = signal core + gates + exit/risk:
+
+| ID | Name | Core |
+|---|---|---|
+| S01 | TFD Taker-Flow Drift Bands | EMA-drift of true taker flow |
+| S02 | DFB Donchian+Flow Breakout | N-bar channel breakout |
+| S03 | SQZ Squeeze Release | BB inside Keltner → release |
+| S04 | VWF VWAP Fade | rolling-VWAP sigma extreme (range only) |
+| S05 | TPB HTF Trend Pullback | RSI(2) extreme in HTF trend |
+| S06 | SBO Session Range Breakout | Asia-range break (UTC) |
+| S07 | FUN Funding Extreme Fade | funding z-score extreme *(needs funding)* |
+| S08 | OIP OI/Price Regime | OI z + price move *(needs open interest)* |
+| S09 | LSR Liquidity Sweep Reversal | sweep of N-bar extreme + reclaim |
+| S10 | TSM Vol-Targeted Momentum | N-bar return / realised vol, hysteresis |
+
+### 3.6 Data (`data/` — 9 CSVs, 71.8 MB, git-ignored)
+
+BTC/ETH/SOL USDT-M perps, **2024-01-01 → 2026-11-16**, columns:
+`open_time` (ms), `open, high, low, close, volume, funding_rate`. Verified: 0 gaps,
+0 bad bars, 0 NaN, 0 duplicates.
+
+| Timeframe | Bars per pair | Files |
+|---|---:|---|
+| 1h | 25,224 | `BTCUSDT_1h.csv`, `ETHUSDT_1h.csv`, `SOLUSDT_1h.csv` |
+| 15m | 100,896 | `BTCUSDT_15m.csv`, `ETHUSDT_15m.csv`, `SOLUSDT_15m.csv` |
+| 5m | 302,688 | `BTCUSDT_5m.csv`, `ETHUSDT_5m.csv`, `SOLUSDT_5m.csv` |
+
+- `data_snapshots/` (68.9 MB): pre-refresh copy of all 9 CSVs (2026-11-17) + SHA-256 manifest
+  (the manifest is versioned; the CSVs are ignored).
+- `demo_data/SYNTH_1h.csv` (0.67 MB): synthetic random-walk data written by `selftest.py`
+  so `run.py` can be exercised end-to-end (see `demo_results/`).
+
+### 3.7 Results (canonical + archive, ~333 MB of `trades.csv`)
+
+| Folder | Window / costs | Contents |
+|---|---|---|
+| `results/` | to 2026-11-16 · 4+2 bps | **Canonical**: 81 rows, 1 pick |
+| `results_stress/` | to 2026-11-16 · 8+4 bps (2×) | Canonical stress run |
+| `results_5m_real/` | 5m only · 4+2 bps | First true 5m measurement: **no pick** |
+| `results_archive/` | 7 dated runs (Oct–Nov 2026) | Superseded runs kept intact + README index, incl. the byte-identical "5m duplicate" warning |
+| `demo_results/` | synthetic demo | Example output for plumbing checks |
+
+### 3.8 Paper books (`state/` — 9 files; advancing hourly again, see §9)
+
+Three books, 10,000 USDT nominal each. Last bar processed: **2026-12-10 15:00 UTC**.
+
+| Book | Position | Equity (stored) | vs start | Ledger lines (incl. header) |
+|---|---|---:|---:|---:|
+| BTC `DonchianATR_55_20_14x3.0` 1h | FLAT | 9,997.17 | −0.03% | 136 |
+| ETH `TsMom_168_vol90` 1h | SHORT since 2026-12-06 08:00 UTC @ 1,400.95 | 11,005.95 | +10.06% | 254 |
+| ETH `Breakout_ATR_55_20_14x2.0_vol1.5` 1h | FLAT | 9,468.84 | −5.31% | 5 |
+
+Per book: `<tag>.json` (position/cash/stop/blocked/last bar), `<tag>_ledger.csv` (every
+ENTER/EXIT/FUNDING event, single 11-column schema), `<tag>_equity.csv` (mark-to-market curve).
+
+### 3.9 Operations
+
+- Windows task **`QuantLab_PaperHourly`** — registered, *Ready*/*Enabled*, hourly at :05
+  (1h bars close at :00), runs `run_paper_books.vbs` → `.cmd` → three `live.py` passes
+  (pointing at `strategies/archive/…`, see §9), logs to `paper_run.log` (rotates at
+  5 MB), catches up after sleep, battery-friendly. **Verified firing 2026-12-10.**
+
+### 3.10 Neutral grid bot track (`grid_bot/`) — Binance / OKX / Pionex mirror
+
+Ready-to-run neutral **futures grid** mirroring the three venues' grid bots, reading the
+same `data/` CSVs. Research/backtest only (no orders/keys). See `grid_bot/README.md`.
+
+| File | Purpose |
+|---|---|
+| `grid_engine.py` | Per-cell neutral grid engine: long cells below creation price, short cells above; arithmetic/geometric levels; conservative OHLC-sweep fills (maker fees); stop-bounds breach force-closes at taker and halts; **per-cell trailing stop** (pct or ATR-multiple ratchet, taker exit); perp funding on held inventory; every fill recorded. Ported from the audited ALPHA grid implementation. |
+| `presets.py` | Exchange presets `binance` / `okx` / `pionex` (creation-screen defaults; VIP-0 perp fees maker 0.02% / taker 0.05%). |
+| `run_grid.py` | CLI: auto range (first N days, causal) or manual `--lower/--upper`; `--grids/--type/--leverage/--investment/--stop-buffer-pct/--trail-mode pct|atr`; writes `report.md`/`results.csv`/`trades.csv`. |
+| `selftest_grid.py` | 19 hand-computed checks — all passing. |
+| `results_grid/` | 6 demo runs on real data (BTC 1h & 5m, ETH 1h, SOL 1h auto-range stop-halted on breakout, −19.6%…+0.6% of margin; BTC 1h with trailing stop pct2/atr2: −1.97% / −1.47%, MaxDD 3.1% / 2.4%). Mechanics mirror, not an edge claim. |
+
+### 3.11 Size summary
+
+| Area | Files | Size |
+|---|---:|---:|
+| Code + docs (repo root + runtime) | ~23 | ~0.4 MB |
+| `data/` | 9 | 71.8 MB |
+| `data_snapshots/` | 10 | 68.9 MB |
+| `results/` + `results_stress/` + `results_5m_real/` | 9 | 117.1 MB |
+| `results_archive/` | 22 | 215.6 MB |
+| `demo_data/` + `demo_results/` | 4 | 0.7 MB |
+| `state/` | 9 | 0.09 MB |
+| `grid_bot/` (code + demo results) | ~17 | ~0.3 MB |
+| **Total (excl. `.git/`, `__pycache__/`)** | **~117** | **~475 MB** |
+
+## 4. How to use
 
 ```powershell
 cd quant_lab\quant_lab
 
-python selftest.py                       # primero: el motor tiene que pasar 12/12
+python selftest.py            # FIRST: engine must pass 12/12
 
-# backtest sobre los CSV ya descargados
+# backtest whatever is in strategies/ (currently EMPTY -> "No strategies found")
 python run.py --data data --strategies strategies --out results --fee-bps 4 --slip-bps 2 --rank-by calmar
+python run.py --data data --strategies strategies --out results_stress --fee-bps 8 --slip-bps 4   # 2x-cost stress
 
-# refrescar datos (público, sin claves): meses cerrados + cola diaria del mes en curso
+# refresh data (public, no keys): closed months + daily tail of the current month
 python fetch_binance.py --symbols BTCUSDT ETHUSDT SOLUSDT --timeframes 1h 15m 5m `
-                        --start 2024-01 --end 2026-10 --daily-through 2026-11-16 --out data
+    --start 2024-01 --end 2026-10 --daily-through 2026-11-16 --out data
 
-# un pase paper manual
-python live.py --strategy strategies/atr_donchian.py --symbol BTCUSDT --tf 1h
+# one paper pass (any path works; the hourly task uses strategies/archive/…)
+python live.py --strategy strategies/<name>.py --symbol BTCUSDT --tf 1h
 
-# reinstalar la tarea horaria
+# neutral grid bot (Binance/OKX/Pionex mirror; see grid_bot/README.md)
+cd grid_bot
+python selftest_grid.py        # must pass 13/13 first
+python run_grid.py --symbol BTCUSDT --tf 1h --preset binance --out results_grid/BTCUSDT_1h_binance_neutral
+cd ..
+
+# (re)install the hourly paper task
 powershell -NoProfile -ExecutionPolicy Bypass -File setup_task.ps1
+schtasks /query /tn "QuantLab_PaperHourly"     # check
+schtasks /delete /tn "QuantLab_PaperHourly" /f # remove
 ```
 
-Las cuatro puertas de un "top pick": gana dinero, bate buy-and-hold, ≥30 trades
-y positivo en 2 de 3 tercios temporales.
+**Adding a strategy:** create `strategies/<id>.py` exposing `STRATEGY` or `STRATEGIES`
+(subclassing `engine.Strategy`, causal signals only — channels `.shift(1)`, stop distances
+knowable at the signal bar), copy `specs/_SPEC_TEMPLATE.md` to `specs/<id>.md` and fill it
+*before* running, then run baseline + 2×-cost stress and judge by the four gates.
 
-## Datos y versiones
+## 5. Canonical results (archived 1st generation, 2026-11-17)
 
-- **Klines**: vault público de Binance (`data.binance.vision`). Los meses cerrados
-  vienen de los zips mensuales; el mes en curso se completa con zips **diarios**
-  (`--daily-through`), nunca con la vela de hoy sin cerrar.
-- **Funding del mes en curso**: el vault no publica funding diario ni el mes sin
-  cerrar, así que la cola se rellena desde `fapi/v1/fundingRate` (público, sin
-  clave) paginando por `fundingTime`. Es el mismo tipo que cobró el exchange.
-- El refresco del 17-nov dejó los 9 CSV en **2024-01-01 → 2026-11-16**, sin
-  huecos, sin duplicados y sin NaN (`data_report()` = 0 en todo). La copia
-  anterior está en `data_snapshots/pre_refresh_2026-11-17/` con su manifiesto
-  sha256; los CSV están ignorados por git, el manifiesto no.
-- **Git**: repo inicializado en `main` el 17-nov con identidad local
-  (`quant-lab <quant-lab@localhost>`), sin tocar la config global. El primer
-  commit no incluye datos, `trades.csv`, `state/` ni logs (1,2 MB en 58 ficheros).
-- Reproducibilidad: truncando los datos nuevos al 31-oct, el pick vuelve a dar
-  **+80.98% / PF 1.40 / 90 trades / DD −27.46%**, exactamente el número del
-  8-nov. El −6,1 pp del número nuevo es la cola 1-16 nov, no una regresión.
+34.5 months, 2024-01-01 → 2026-11-16, 9 strategies × 9 files = **81 combinations**:
 
-## Límites conocidos (no ignorarlos)
+- **Exactly one pick:** `Breakout_ATR_55_20_14x2.0_vol1.5` on ETHUSDT 1h —
+  **+74.9%**, MaxDD −29.9%, PF 1.36, 92 trades, 32.6% win, +95.3 pp vs B&H, Calmar 2.51.
+  At 2× costs: +56.9%, PF 1.28, MaxDD −31.1%.
+- **5m real run: no pick.** Only positive cell: `ShortMR` BTC +0.4% (PF 1.02, 33 trades),
+  52.7 pp below B&H — costs eat the signal.
+- **Reproducibility:** truncating the new data to 2026-10-31 reproduces the 8-nov pick
+  exactly (+80.98%, PF 1.40, 90 trades, DD −27.46%); the −6.1 pp difference is the
+  1–16 Nov tail, not a regression.
+- **Selection warning:** 1 pick out of 81 combinations carries multiple-testing bias.
+  The forward paper test — not the backtest — is the arbiter.
 
-- Datos de barras: si una barra toca stop y objetivo, el orden real es desconocido.
-- OHLCV no puede testear order-flow (footprint, DOM, CVD): hace falta tick o L2.
-- El funding solo se modela si el CSV trae `funding_rate`.
-- El slippage es un supuesto plano; por eso existe la corrida a costes 2x.
-- Sin modelo de liquidación: usar leverage ≤ 1 hasta que exista.
-- El pick canónico es 1 de ~81 combinaciones: hay sesgo de selección múltiple.
-  El árbitro es el forward paper, no el backtest.
+## 6. Known limits (do not ignore)
 
-## Cuidado al mover cosas
+- Bar data: if one bar touches both stop and target, the true order is unknown.
+- OHLCV cannot test order-flow ideas (footprint, DOM, CVD) — that needs tick/L2 data.
+- Funding is modelled only when the CSV carries a `funding_rate` column.
+- Slippage is a flat assumption, not measured — hence the mandatory 2×-cost stress run.
+- No liquidation model: keep leverage ≤ 1 until one exists.
+- Fractional position sizing is unrepresentable (`_signals` collapses to sign ±1/0).
 
-`run_paper_books.cmd`, `run_paper_books.vbs` y `setup_task.ps1` llevan la ruta
-absoluta `C:\Users\Lenovo\Downloads\QUANT-LAB-BOT-CLAUDE\quant_lab\quant_lab`.
-Si se cambia de sitio el repo, hay que editar los tres y volver a registrar la
-tarea; si no, el libro paper deja de avanzar en silencio.
+## 7. History in brief
+
+- **2026-10-07** — engine audited (12/12), data pipeline built; textbook strategies lose at
+  realistic costs. Paper runner added; replay hardening after a 32-day gap.
+- **2026-10-13** — five more strategies + specs; first top pick appears.
+- **2026-11-08** — data to 31-oct; pick +81.0%; paper book opened for it.
+- **2026-11-17** — fake "5m" run exposed as a byte-identical duplicate; first *real* 5m run
+  (no pick); data refreshed to 16-nov with funding-REST tail; `git init`; BTC-short audit.
+- **2026-12-10** — the 9 first-generation strategies were archived out of the active
+  pipeline; a 20-strategy multi-pair (MINIMAX) import was built in a parallel track,
+  run once on the honest engine (no pick; best MP-STRAT-13 +2.59%, Sharpe 0.13), and then
+  **removed entirely** at the user's request. The active pipeline is clean and empty.
+
+## 8. Safety statement
+
+Research only. No live orders, no API keys, no exchange connectivity beyond public
+market-data endpoints. Paper books simulate fills with the same fee/slippage conventions
+as the backtester. Nothing in this repo places a real trade.
+
+## 9. Paper-hourly task — FIXED 2026-12-10
+
+**What was broken:** after the 1st-generation strategies were archived on 2026-12-10,
+`run_paper_books.cmd` still invoked `strategies/atr_donchian.py`,
+`strategies/ts_momentum.py` and `strategies/breakout_atr.py`, which no longer exist at
+those paths. The task fired on time every hour but each of the three `live.py` passes
+died with `FileNotFoundError`, freezing the books at last bar 2026-12-10 14:00 UTC.
+
+**Fix applied:** the three paths in `run_paper_books.cmd` now point at
+`strategies/archive/atr_donchian.py`, `strategies/archive/ts_momentum.py` and
+`strategies/archive/breakout_atr.py`. The active pipeline stays clean/empty; the paper
+forward test simply follows the archived files (the same files the books were opened
+with, so there is no strategy change mid-book).
+
+**Verified end-to-end:** `schtasks /run /tn "QuantLab_PaperHourly"` at 11:42 local —
+all three books replayed their missed bar(s) via `catch_up` (engine semantics, no
+back-filling at today's mark) and advanced to last closed bar **2026-12-10 15:00 UTC**:
+BTC DonchianATR FLAT 9,997.17 · ETH TsMom SHORT 11,005.95 · ETH BreakoutATR FLAT 9,468.84.
+
+**To pause/remove the task:**
+
+```powershell
+schtasks /change /tn "QuantLab_PaperHourly" /disable   # pause
+schtasks /delete /tn "QuantLab_PaperHourly" /f          # remove
+```

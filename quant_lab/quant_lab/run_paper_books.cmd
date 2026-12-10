@@ -7,6 +7,6 @@ rem rotate the log at ~5 MB
 if exist paper_run.log for %%F in (paper_run.log) do if %%~zF GTR 5000000 move /y paper_run.log paper_run.old >nul
 
 echo === %date% %time% === >> paper_run.log
-%PY% -I live.py --strategy strategies/atr_donchian.py --symbol BTCUSDT --tf 1h >> paper_run.log 2>&1
-%PY% -I live.py --strategy strategies/ts_momentum.py --symbol ETHUSDT --tf 1h >> paper_run.log 2>&1
-%PY% -I live.py --strategy strategies/breakout_atr.py --symbol ETHUSDT --tf 1h >> paper_run.log 2>&1
+%PY% -I live.py --strategy strategies/archive/atr_donchian.py --symbol BTCUSDT --tf 1h >> paper_run.log 2>&1
+%PY% -I live.py --strategy strategies/archive/ts_momentum.py --symbol ETHUSDT --tf 1h >> paper_run.log 2>&1
+%PY% -I live.py --strategy strategies/archive/breakout_atr.py --symbol ETHUSDT --tf 1h >> paper_run.log 2>&1

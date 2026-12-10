@@ -12,7 +12,7 @@ import pandas as pd
 sys.path.insert(0, str(Path(__file__).parent))
 from engine import Strategy, backtest, buy_and_hold, check_lookahead  # noqa: E402
 
-sys.path.insert(0, str(Path(__file__).parent / "strategies"))
+sys.path.insert(0, str(Path(__file__).parent / "strategies" / "archive"))
 from example_strategies import DonchianBreakout, SmaCross  # noqa: E402
 
 
