@@ -53,7 +53,7 @@ positive in ≥ 2 of 3 equal time slices.
 | Hourly paper refresh | Windows task `QuantLab_PaperHourly` → `run_paper_books.cmd/.vbs` → `paper_run.log` |
 | Audit trail | `AUDIT.md`, `REVIEW_2026-11-17.md`, `AUDIT_BTC_SHORT_2026-11-17.md` |
 | Self-verification | `selftest.py` — 12 honesty checks on the engine (must pass before trusting any result) |
-| Standalone research pack | `strategy_pack.py` — 10 composable designs (S01–S10) with walk-forward, **not** wired into `run.py` |
+| Standalone research pack (archived) | `archive/strategy_pack.py` — 10 composable designs (S01–S10) with walk-forward, **not** wired into `run.py`; archived 2026-12-10 |
 | Neutral grid bot (ready) | `grid_bot/` — Binance/OKX/Pionex-mirror neutral futures grid on lab data; `results_grid/` reports |
 
 ## 3. Full inventory
@@ -71,7 +71,7 @@ weight is data/results, which are git-ignored and regenerable.
 | `.zcodeignore` | Workspace exclusions. |
 | `.git/` | Git repo, branch `main`, 2 commits (latest: `47e107d` "Audit BTC short…"). The strategy-archiving move described below is **not yet committed**. |
 
-### 3.2 Runtime — `quant_lab/quant_lab/` (14 code/doc files, 0.32 MB)
+### 3.2 Runtime — `quant_lab/quant_lab/` (13 code/doc files at root + `archive/`, ~0.36 MB)
 
 > ⚠️ This absolute path is hard-coded in `run_paper_books.cmd`, `run_paper_books.vbs` and
 > `setup_task.ps1`. **Do not move/rename the folder** without editing all three and
@@ -84,7 +84,7 @@ weight is data/results, which are git-ignored and regenerable.
 | `run.py` (8.1 KB) | Grid runner: discovers `strategies/*.py` (non-recursive), look-ahead gate, backs tests × data files, writes `report.md` / `results.csv` / `trades.csv`. |
 | `fetch_binance.py` (8.2 KB) | Public-data downloader (monthly + daily vault zips, funding REST tail). |
 | `live.py` (14.7 KB) | Paper runner: closed bars only, engine-faithful fills/stops/funding, `catch_up` replay after downtime, live mark-based stop protection. No orders, no keys. |
-| `strategy_pack.py` (38.5 KB) | Standalone pack of 10 composable designs S01–S10 (see §3.5) with its own engine semantics and walk-forward. Independent of `run.py`. |
+| `archive/strategy_pack.py` (38.5 KB) | Standalone pack of 10 composable designs S01–S10 (see §3.5). **Archived 2026-12-10** — no longer in the lab root; nothing imports it. |
 | `run_paper_books.cmd` | Hourly refresh of the 3 paper books at minute :05; rotates `paper_run.log` at 5 MB. |
 | `run_paper_books.vbs` | Windowless launcher for the `.cmd`. |
 | `setup_task.ps1` | Registers `QuantLab_PaperHourly` (hourly at :05, start-when-available, battery-friendly, 15-min limit). |
@@ -121,9 +121,12 @@ To re-run any of them: copy the `.py` up to `strategies/` and its spec to `specs
   `ts_momentum`, `vol_adapt`) + archive README. They record beliefs *before* results and
   the v1 bug histories ("do not regress").
 
-### 3.5 `strategy_pack.py` — standalone designs S01–S10
+### 3.5 `archive/strategy_pack.py` — standalone designs S01–S10 (ARCHIVED 2026-12-10)
 
-Self-contained (own engine, walk-forward, CLI). Each = signal core + gates + exit/risk:
+Moved from the lab root to `archive/` (see `archive/README.md`). Not part of the active
+pipeline — `run.py` never discovered it (it only globs `strategies/*.py`) and nothing
+imports it; it only ever ran when invoked by hand via its CLI. Self-contained (own
+engine, walk-forward, CLI). Each design = signal core + gates + exit/risk:
 
 | ID | Name | Core |
 |---|---|---|
