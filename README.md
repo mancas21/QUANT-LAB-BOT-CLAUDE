@@ -8,7 +8,8 @@
 > Pipeline: **COLLECT → SPEC → ENGINE → RANK → FORWARD (paper)** — Python only
 
 _Last verified by running code: 2026-12-10. Engine selftest: **12/12 PASS**; grid selftest: **31/31 PASS**; multivenue selftest: **22/22 PASS**.
-Active single-asset strategy set: **empty** (first generation archived; a 20-strategy
+Active single-asset strategy set: **artifact20** (20 rule sets from a synthetic-data
+artifact, ported 2026-12-10; first generation archived; a 20-strategy
 multi-pair import was tried and removed the same day — see §7). A separate **neutral
 grid bot track** mirroring Binance/OKX/Pionex futures grids is ready in `grid_bot/` (§3.10)._
 
@@ -95,11 +96,18 @@ weight is data/results, which are git-ignored and regenerable.
 | `AUDIT_BTC_SHORT_2026-11-17.md` | Audit of the live BTC paper short: execution parity 13/13 vs backtest, risk in R, the static-stop finding. |
 | `README.md` (3.4 KB) | Short English lab guide (partly stale re: which strategies are active — this root README is canonical). |
 
-### 3.3 Strategies (`strategies/` — active set is EMPTY)
+### 3.3 Strategies (`strategies/` — ACTIVE: `artifact20.py`, 20 strategies)
 
-`run.py` discovers strategies with a non-recursive `*.py` glob, so the active folder is
-intentionally empty right now. The first-generation set is preserved in
-`strategies/archive/` (8 files, 9 strategies + archive README) as a research record:
+`run.py` discovers strategies with a non-recursive `*.py` glob. Active since 2026-12-10:
+**`artifact20.py`** — the 20 rule sets from the Claude artifact "20-Strategy Backtest —
+Synthetic SOL/USDC" (specs/artifact20.md), ported long-only with 2×ATR stops (deviations
+from the artifact's 1%-risk sizing documented in the spec). Real-data 1h run on all 12
+pairs: 240 combos, **21 pass all four gates** (46 profitable); at 2× costs **10 survive**
+(core: A20_13 ATR Expansion ×5 pairs, A20_12 Squeeze, A20_14 VWAP Spike on PEPE).
+Selection-bias warning applies: several top cells ride the PEPE mania tape (B&H +201% /
+−91.8% DD). Paper forward test is the arbiter. Full results: `results_artifact20(+_stress)/`.
+
+The first-generation set is preserved in `strategies/archive/` (8 files, 9 strategies + archive README) as a research record:
 
 | File | Label | Family | L/S | Stop |
 |---|---|---|---|---|
@@ -169,6 +177,7 @@ The 9 extra 1h files (XRP/HYPE/SUI/XAUT/SPCX/NVDA/ARB/JUP/1000PEPE) were fetched
 | `results/` | to 2026-11-16 · 4+2 bps | **Canonical**: 81 rows, 1 pick |
 | `results_stress/` | to 2026-11-16 · 8+4 bps (2×) | Canonical stress run |
 | `results_5m_real/` | 5m only · 4+2 bps | First true 5m measurement: **no pick** |
+| `results_artifact20/` (+`_stress`) | artifact20 × 12 pairs 1h · 4+2 (8+4) bps | 240 combos: 21 gate-passers baseline, 10 at 2× costs (A20_13 core survivor ×5 pairs) |
 | `results_archive/` | 7 dated runs (Oct–Nov 2026) | Superseded runs kept intact + README index, incl. the byte-identical "5m duplicate" warning |
 | `demo_results/` | synthetic demo | Example output for plumbing checks |
 
